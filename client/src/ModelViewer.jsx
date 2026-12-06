@@ -3,8 +3,9 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { fetchModelFile } from "./services/api.js";
 
-export default function ModelViewer({ model, token, apiUrl }) {
+export default function ModelViewer({ model, token }) {
   const hostRef = useRef(null);
   const [state, setState] = useState({ loading: true, error: "" });
 
@@ -50,23 +51,17 @@ export default function ModelViewer({ model, token, apiUrl }) {
     async function loadModel() {
       setState({ loading: true, error: "" });
       try {
-        const response = await fetch(`${apiUrl}/models/${model._id ?? model.id}/file`, {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        if (!response.ok) {
-          const error = await response.json().catch(() => ({}));
-          throw new Error(error.message ?? "This model could not be loaded.");
-        }
+        const file = await fetchModelFile(model._id ?? model.id, token);
         let loaded;
         if (model.format === "stl") {
-          const geometry = new STLLoader().parse(await response.arrayBuffer());
+          const geometry = new STLLoader().parse(file);
           geometry.computeVertexNormals();
           loaded = new THREE.Mesh(
             geometry,
             new THREE.MeshStandardMaterial({ color: 0xd2a56e, roughness: 0.49, metalness: 0.04 })
           );
         } else {
-          loaded = new OBJLoader().parse(await response.text());
+          loaded = new OBJLoader().parse(new TextDecoder().decode(file));
           loaded.traverse((child) => {
             if (child.isMesh) {
               child.material = new THREE.MeshStandardMaterial({

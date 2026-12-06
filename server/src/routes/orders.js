@@ -3,6 +3,10 @@ import mongoose from "mongoose";
 import { authenticate } from "../middleware/authenticate.js";
 import { ModelFile } from "../models/ModelFile.js";
 import { Order } from "../models/Order.js";
+import { Product } from "../models/Product.js";
+import { getShippingEstimate } from "../services/shipping.js";
+import { restoreOrderInventory } from "../services/inventory.js";
+import { isPaymentMethod } from "../services/payments.js";
 
 export const orderRouter = Router();
 const materials = new Set(["PLA", "PETG", "ABS", "TPU", "Resin"]);
@@ -12,6 +16,7 @@ orderRouter.use(authenticate);
 orderRouter.get("/", async (request, response) => {
   const orders = await Order.find({ owner: request.userId })
     .populate("model", "originalName format")
+    .populate("items.product", "nameEn nameAr")
     .sort({ createdAt: -1 });
   response.json({ orders });
 });
@@ -42,6 +47,7 @@ orderRouter.post("/", async (request, response) => {
 
   const order = await Order.create({
     owner: request.userId,
+    type: "custom_print",
     model: model.id,
     material,
     color: color?.trim() || "Natural",
@@ -51,6 +57,158 @@ orderRouter.post("/", async (request, response) => {
   });
   await order.populate("model", "originalName format");
   response.status(201).json({ order });
+});
+
+orderRouter.post("/custom-design", async (request, response) => {
+  const { designBrief, material, color, quantity, notes } = request.body;
+  const parsedQuantity = Number(quantity);
+  if (
+    typeof designBrief !== "string" ||
+    designBrief.trim().length < 20 ||
+    designBrief.trim().length > 1200 ||
+    !materials.has(material) ||
+    !Number.isInteger(parsedQuantity) ||
+    parsedQuantity < 1 ||
+    parsedQuantity > 100 ||
+    (color !== undefined && (typeof color !== "string" || color.trim().length > 40)) ||
+    (notes !== undefined && (typeof notes !== "string" || notes.length > 1000))
+  ) {
+    response.status(400).json({ message: "Describe your design in at least 20 characters and review the order details." });
+    return;
+  }
+  const order = await Order.create({
+    owner: request.userId,
+    type: "custom_design",
+    designBrief: designBrief.trim(),
+    material,
+    color: color?.trim() || "Natural",
+    quantity: parsedQuantity,
+    notes: notes?.trim() ?? ""
+  });
+  response.status(201).json({ order });
+});
+
+orderRouter.post("/checkout", async (request, response) => {
+  const { items, shipping, paymentMethod, notes } = request.body;
+  const deliveryMethods = new Set(["delivery", "pickup"]);
+  if (
+    !Array.isArray(items) ||
+    items.length < 1 ||
+    items.length > 20 ||
+    items.some((item) =>
+      !item ||
+      typeof item.productId !== "string" ||
+      !mongoose.isValidObjectId(item.productId) ||
+      !Number.isInteger(item.quantity) ||
+      item.quantity < 1 ||
+      item.quantity > 100
+    ) ||
+    !shipping ||
+    !deliveryMethods.has(shipping.deliveryMethod) ||
+    !isPaymentMethod(paymentMethod) ||
+    (notes !== undefined && (typeof notes !== "string" || notes.length > 1000)) ||
+    typeof shipping.governorate !== "string" ||
+    typeof shipping.city !== "string" ||
+    typeof shipping.recipientName !== "string" ||
+    typeof shipping.phone !== "string" ||
+    shipping.recipientName.trim().length < 2 ||
+    shipping.recipientName.trim().length > 100 ||
+    shipping.phone.trim().length < 6 ||
+    shipping.phone.trim().length > 40 ||
+    shipping.city.trim().length < 2 ||
+    shipping.city.trim().length > 100 ||
+    (shipping.deliveryMethod === "delivery" &&
+      (typeof shipping.address !== "string" ||
+        shipping.address.trim().length < 5 ||
+        shipping.address.trim().length > 300))
+  ) {
+    response.status(400).json({ message: "Review your delivery and payment details and try again." });
+    return;
+  }
+
+  const estimate = getShippingEstimate(shipping.governorate, shipping.deliveryMethod);
+  if (!estimate) {
+    response.status(400).json({ message: "Choose a supported Syrian governorate and delivery method." });
+    return;
+  }
+
+  const quantities = new Map();
+  for (const item of items) {
+    quantities.set(item.productId, (quantities.get(item.productId) ?? 0) + item.quantity);
+  }
+  if ([...quantities.values()].some((quantity) => quantity > 100)) {
+    response.status(400).json({ message: "A product quantity cannot exceed 100." });
+    return;
+  }
+
+  const reservedProducts = [];
+  try {
+    const orderItems = [];
+    for (const [productId, quantity] of quantities) {
+      const product = await Product.findOneAndUpdate(
+        { _id: productId, active: true, inventory: { $gte: quantity } },
+        { $inc: { inventory: -quantity } },
+        { new: true }
+      );
+      if (!product) {
+        const stockError = new Error("A product is unavailable or has insufficient stock. Refresh your cart.");
+        stockError.status = 409;
+        throw stockError;
+      }
+      reservedProducts.push({ product, quantity });
+      orderItems.push({
+        product: product._id,
+        nameEn: product.nameEn,
+        nameAr: product.nameAr,
+        quantity,
+        unitPriceSyp: product.priceSyp,
+        lineTotalSyp: product.priceSyp * quantity
+      });
+    }
+
+    const subtotalSyp = orderItems.reduce((sum, item) => sum + item.lineTotalSyp, 0);
+    const totalSyp = subtotalSyp + estimate.feeSyp;
+    if (!Number.isSafeInteger(subtotalSyp) || !Number.isSafeInteger(totalSyp)) {
+      throw new Error("Order total exceeds the supported range.");
+    }
+    const order = await Order.create({
+      owner: request.userId,
+      type: "store",
+      items: orderItems,
+      quantity: orderItems.reduce((sum, item) => sum + item.quantity, 0),
+      shipping: {
+        recipientName: shipping.recipientName.trim(),
+        phone: shipping.phone.trim(),
+        governorate: shipping.governorate,
+        city: shipping.city.trim(),
+        address: shipping.deliveryMethod === "delivery" ? shipping.address.trim() : "",
+        deliveryMethod: shipping.deliveryMethod,
+        feeSyp: estimate.feeSyp,
+        estimatedDays: estimate.estimatedDays
+      },
+      paymentMethod,
+      paymentStatus: paymentMethod === "cod" ? "unpaid" : "pending_confirmation",
+      notes: notes?.trim() ?? "",
+      subtotalSyp,
+      totalSyp
+    });
+    response.status(201).json({ order });
+  } catch (error) {
+    try {
+      await Promise.all(
+        reservedProducts.map(({ product, quantity }) =>
+          Product.updateOne({ _id: product._id }, { $inc: { inventory: quantity } })
+        )
+      );
+    } catch (restoreError) {
+      console.error("Could not restore product inventory after checkout failure.", restoreError);
+    }
+    if (error.status === 409) {
+      response.status(409).json({ message: error.message });
+      return;
+    }
+    throw error;
+  }
 });
 
 orderRouter.patch("/:id/cancel", async (request, response) => {
@@ -68,5 +226,6 @@ orderRouter.patch("/:id/cancel", async (request, response) => {
     response.status(409).json({ message: "Only pending orders can be cancelled." });
     return;
   }
+  await restoreOrderInventory(order);
   response.json({ order });
 });

@@ -10,14 +10,19 @@ import { adminRouter } from "./routes/admin.js";
 import { authRouter } from "./routes/auth.js";
 import { modelRouter } from "./routes/models.js";
 import { orderRouter } from "./routes/orders.js";
+import { productRouter } from "./routes/products.js";
+import { storeAdminRouter } from "./routes/storeAdmin.js";
+import { storeRouter } from "./routes/store.js";
+import { getClientOrigins } from "./services/clientOrigins.js";
 import { parseOctoPrintPrinters } from "./services/octoprint.js";
+import { seedStarterProducts } from "./services/catalog.js";
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(currentDir, "..", ".env") });
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
-const clientOrigin = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
+const clientOrigins = getClientOrigins(process.env.CLIENT_ORIGIN);
 const jwtSecret = process.env.JWT_SECRET ?? "";
 const mongoUri = process.env.MONGO_URI ?? "";
 const printers = parseOctoPrintPrinters(process.env.OCTOPRINT_PRINTERS);
@@ -36,7 +41,7 @@ if (!mongoUri) {
 
 app.disable("x-powered-by");
 app.use(helmet());
-app.use(cors({ origin: clientOrigin }));
+app.use(cors({ origin: clientOrigins }));
 app.use(express.json({ limit: "32kb" }));
 
 app.get("/api/health", (_request, response) => {
@@ -45,6 +50,9 @@ app.get("/api/health", (_request, response) => {
 
 app.use("/api/auth", authRouter);
 app.use("/api/admin", adminRouter(printers));
+app.use("/api/admin/store", storeAdminRouter);
+app.use("/api/store", storeRouter);
+app.use("/api/products", productRouter);
 app.use("/api/models", modelRouter(uploadDirectory));
 app.use("/api/orders", orderRouter);
 
@@ -78,6 +86,7 @@ try {
   );
   process.exit(1);
 }
+await seedStarterProducts();
 app.listen(port, () => {
   console.log(`KD Prints API listening on http://localhost:${port}`);
 });
