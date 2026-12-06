@@ -13,7 +13,7 @@ export default function AuthDialog({ api, onClose, onSignedIn, lang, t }) {
     setBusy(true);
     setError("");
     try {
-      const result = await api(`/auth/${mode}`, null, {
+      const result = await api(`/auth/${mode}`, {
         method: "POST",
         body: JSON.stringify({ name, email, password })
       });

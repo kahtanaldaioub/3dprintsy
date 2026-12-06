@@ -12,7 +12,7 @@ import { getId } from "./lib/format.js";
 import { useAppContext } from "./context/AppContext.jsx";
 
 export default function Storefront() {
-  const { api, token, user, signIn, signOut } = useAppContext();
+  const { api, isAuthenticated, user, signIn, signOut } = useAppContext();
   const [lang, setLang] = useState(() => localStorage.getItem("kdprints-language") || "en");
   const t = copy[lang] ?? copy.en;
   const [page, setPage] = useState("shop");
@@ -49,13 +49,13 @@ export default function Storefront() {
   }, [api]);
 
   const reloadOrders = useCallback(async () => {
-    if (!token) {
+    if (!isAuthenticated) {
       setOrders([]);
       return;
     }
-    const result = await api("/orders", token);
+    const result = await api("/orders");
     setOrders(result.orders);
-  }, [api, token]);
+  }, [api, isAuthenticated]);
 
   useEffect(() => {
     refreshProducts();
@@ -125,7 +125,7 @@ export default function Storefront() {
   }
 
   function startCheckout() {
-    if (!user || !token) {
+    if (!user || !isAuthenticated) {
       setAuthOpen(true);
       return;
     }
@@ -148,12 +148,12 @@ export default function Storefront() {
         <nav className="store-nav" aria-label={t.mainNavigation}>
           <button className={page === "shop" ? "nav-current" : ""} onClick={() => goTo("shop")}>{t.shop}</button>
           <button className={page === "custom" ? "nav-current" : ""} onClick={() => goTo("custom")}>{t.customNav}</button>
-          {token && <button className={page === "orders" ? "nav-current" : ""} onClick={() => goTo("orders")}>{t.orders}</button>}
+          {isAuthenticated && <button className={page === "orders" ? "nav-current" : ""} onClick={() => goTo("orders")}>{t.orders}</button>}
           {user?.isAdmin && <button className={page === "admin" ? "nav-current" : ""} onClick={() => goTo("admin")}>{t.admin}</button>}
         </nav>
         <div className="header-actions">
           <button className="header-quote" onClick={() => goTo("custom")}>{t.startPrint}<Glyph name="arrow" size={15} /></button>
-          {user ? <div className="user-menu"><span className="user-avatar">{user.name?.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}</span><button className="header-signin" onClick={signOut}>{t.signOut}</button></div> : <button className="header-signin" onClick={() => setAuthOpen(true)}>{t.signIn}</button>}
+          {user ? <div className="user-menu"><span className="user-avatar">{user.name?.slice(0, 1).toUpperCase()}</span><span className="user-name">{user.name}</span><button className="header-signin" onClick={() => signOut().catch((error) => showNotice(error.message, "error"))}>{t.signOut}</button></div> : <button className="header-signin" onClick={() => setAuthOpen(true)}>{t.signIn}</button>}
           <button className="cart-trigger" onClick={() => setCartOpen(true)} aria-label={`${t.viewBag} (${cartCount})`}><Glyph name="bag" size={19} /><span>{t.viewBag}</span><b>{cartCount}</b></button>
         </div>
       </header>
@@ -175,12 +175,12 @@ export default function Storefront() {
         onCustom={() => goTo("custom")}
         onBrowse={() => document.getElementById("collection")?.scrollIntoView({ behavior: "smooth" })}
       />}
-      {page === "orders" && <OrdersPage token={token} orders={orders} reloadOrders={reloadOrders} api={api} lang={lang} t={t} onNotice={showNotice} onRequireAuth={() => setAuthOpen(true)} />}
-      {page === "custom" && <CustomPrintPage api={api} token={token} user={user} lang={lang} t={t} onRequireAuth={() => setAuthOpen(true)} onNotice={showNotice} reloadOrders={reloadOrders} />}
-      {page === "admin" && user?.isAdmin && <AdminPage api={api} token={token} lang={lang} t={t} onNotice={showNotice} onProductsChanged={refreshProducts} />}
+      {page === "orders" && <OrdersPage isAuthenticated={isAuthenticated} orders={orders} reloadOrders={reloadOrders} api={api} lang={lang} t={t} onNotice={showNotice} onRequireAuth={() => setAuthOpen(true)} />}
+      {page === "custom" && <CustomPrintPage api={api} isAuthenticated={isAuthenticated} user={user} lang={lang} t={t} onRequireAuth={() => setAuthOpen(true)} onNotice={showNotice} reloadOrders={reloadOrders} />}
+      {page === "admin" && user?.isAdmin && <AdminPage api={api} lang={lang} t={t} onNotice={showNotice} onProductsChanged={refreshProducts} />}
 
       <footer className="store-footer"><Brand onClick={() => goTo("shop")} footer t={t} /><span>{t.footerTagline}</span><span>{t.footerLocation}</span></footer>
-      {cartOpen && <CartDrawer lines={cartLines} lang={lang} t={t} onClose={() => setCartOpen(false)} onQuantity={setQuantity} onRemove={removeFromCart} onCheckout={startCheckout} options={options} user={user} api={api} token={token} onOrderPlaced={onOrderPlaced} onNotice={showNotice} />}
+      {cartOpen && <CartDrawer lines={cartLines} lang={lang} t={t} onClose={() => setCartOpen(false)} onQuantity={setQuantity} onRemove={removeFromCart} onCheckout={startCheckout} options={options} user={user} api={api} onOrderPlaced={onOrderPlaced} onNotice={showNotice} />}
       {authOpen && <AuthDialog api={api} onClose={() => setAuthOpen(false)} onSignedIn={signIn} lang={lang} t={t} />}
     </div>
   );

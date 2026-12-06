@@ -17,7 +17,7 @@ const blankProduct = {
   active: true
 };
 
-export default function AdminPage({ api, token, lang, t, onNotice, onProductsChanged }) {
+export default function AdminPage({ api, lang, t, onNotice, onProductsChanged }) {
   const [section, setSection] = useState("products");
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -31,10 +31,10 @@ export default function AdminPage({ api, token, lang, t, onNotice, onProductsCha
     setError("");
     try {
       const [productResult, orderResult, customerResult, printerResult] = await Promise.all([
-        api("/admin/store/products", token),
-        api("/admin/store/orders", token),
-        api("/admin/store/customers", token),
-        api("/admin/printers", token).catch((requestError) => ({ printers: [], printerError: requestError.message }))
+        api("/admin/store/products"),
+        api("/admin/store/orders"),
+        api("/admin/store/customers"),
+        api("/admin/printers").catch((requestError) => ({ printers: [], printerError: requestError.message }))
       ]);
       setProducts(productResult.products);
       setOrders(orderResult.orders);
@@ -43,7 +43,7 @@ export default function AdminPage({ api, token, lang, t, onNotice, onProductsCha
     } catch (requestError) {
       setError(requestError.message);
     }
-  }, [api, token]);
+  }, [api]);
   useEffect(() => {
     loadAdmin();
   }, [loadAdmin]);
@@ -75,7 +75,7 @@ export default function AdminPage({ api, token, lang, t, onNotice, onProductsCha
       inventory: Number(form.inventory)
     };
     try {
-      const result = await api(editingId ? `/admin/store/products/${editingId}` : "/admin/store/products", token, {
+      const result = await api(editingId ? `/admin/store/products/${editingId}` : "/admin/store/products", {
         method: editingId ? "PATCH" : "POST",
         body: JSON.stringify(payload)
       });
@@ -94,7 +94,7 @@ export default function AdminPage({ api, token, lang, t, onNotice, onProductsCha
   }
   async function updateOrder(id, payload) {
     try {
-      await api(`/admin/store/orders/${id}/${payload.status ? "status" : "payment"}`, token, {
+      await api(`/admin/store/orders/${id}/${payload.status ? "status" : "payment"}`, {
         method: "PATCH",
         body: JSON.stringify(payload)
       });

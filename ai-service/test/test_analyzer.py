@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 import trimesh
 
-from app.analyzer import MAX_FILE_BYTES, AnalysisSettings, analyze_mesh
+from app.analyzer import MAX_FILE_BYTES, MAX_TRIANGLES, AnalysisSettings, analyze_mesh
 
 
 def tetrahedron_obj() -> bytes:
@@ -88,8 +89,34 @@ class AnalyzeMeshTests(unittest.TestCase):
             analyze_mesh(b"x" * (MAX_FILE_BYTES + 1), "large.obj")
 
     def test_rejects_malformed_meshes(self) -> None:
-        with self.assertRaisesRegex(ValueError, "parsed|geometry"):
+        with self.assertRaisesRegex(ValueError, "triangle mesh|parsed|geometry"):
             analyze_mesh(b"this is not a mesh", "broken.obj")
+
+    def test_preflights_obj_triangle_limits_before_loading(self) -> None:
+        contents = (
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+            + "f 1 2 3\n" * (MAX_TRIANGLES + 1)
+        ).encode()
+
+        with patch("app.analyzer._load_mesh") as load_mesh:
+            with self.assertRaisesRegex(ValueError, "500,000 triangles"):
+                analyze_mesh(contents, "excessive.obj")
+        load_mesh.assert_not_called()
+
+    def test_preflights_binary_stl_triangle_limits_before_loading(self) -> None:
+        triangle_count = MAX_TRIANGLES + 1
+        contents = bytearray(84 + triangle_count * 50)
+        contents[80:84] = triangle_count.to_bytes(4, byteorder="little")
+
+        with patch("app.analyzer._load_mesh") as load_mesh:
+            with self.assertRaisesRegex(ValueError, "500,000 triangles"):
+                analyze_mesh(bytes(contents), "excessive.stl")
+        load_mesh.assert_not_called()
+
+    def test_rejects_non_finite_obj_coordinates_during_preflight(self) -> None:
+        contents = b"v nan 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+        with self.assertRaisesRegex(ValueError, "invalid vertex coordinates"):
+            analyze_mesh(contents, "non-finite.obj")
 
 
 if __name__ == "__main__":

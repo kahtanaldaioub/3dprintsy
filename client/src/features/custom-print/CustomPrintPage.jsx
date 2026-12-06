@@ -11,7 +11,7 @@ function PrintabilityReport({ analysis, lang }) {
   return <section className="analysis-report"><div className="report-head"><span className={`analysis-status analysis-${analysis.status}`}>{status}</span><p>{analysis.summary}</p></div><div className="analysis-stats"><div><span>SIZE · MM</span><strong>{analysis.dimensions_mm.map((dimension) => Number(dimension).toFixed(1)).join(" × ")}</strong></div><div><span>TRIANGLES</span><strong>{Number(analysis.triangle_count).toLocaleString()}</strong></div><div><span>WATERTIGHT</span><strong>{analysis.is_watertight ? "Yes" : "No"}</strong></div></div>{analysis.issues?.map((issue) => <div className="analysis-issue" key={issue.code}><span className={`issue-dot issue-${issue.severity}`} /><div><strong>{issue.title}</strong><p>{issue.detail}</p></div></div>)}</section>;
 }
 
-export default function CustomPrintPage({ api, token, user, lang, t, onRequireAuth, onNotice, reloadOrders }) {
+export default function CustomPrintPage({ api, isAuthenticated, user, lang, t, onRequireAuth, onNotice, reloadOrders }) {
   const [models, setModels] = useState([]);
   const [selectedId, setSelectedId] = useState("");
   const [material, setMaterial] = useState("PLA");
@@ -30,11 +30,11 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
   const fileInput = useRef(null);
   const selectedModel = models.find((model) => getId(model) === selectedId);
   const loadModels = useCallback(async () => {
-    if (!token) return;
-    const result = await api("/models", token);
+    if (!isAuthenticated) return;
+    const result = await api("/models");
     setModels(result.models);
     setSelectedId((current) => current || getId(result.models[0]) || "");
-  }, [api, token]);
+  }, [api, isAuthenticated]);
   useEffect(() => {
     loadModels().catch((error) => onNotice(error.message, "error"));
   }, [loadModels, onNotice]);
@@ -46,7 +46,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
     try {
       const form = new FormData();
       form.append("model", file);
-      const result = await api("/models", token, { method: "POST", body: form });
+      const result = await api("/models", { method: "POST", body: form });
       setModels((current) => [result.model, ...current]);
       setSelectedId(getId(result.model));
       onNotice(result.message ?? t.uploadModel, "success");
@@ -60,7 +60,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
     if (!selectedModel) return;
     setWorking("analysis");
     try {
-      await api(`/models/${getId(selectedModel)}/analyze`, token, { method: "POST" });
+      await api(`/models/${getId(selectedModel)}/analyze`, { method: "POST" });
       await loadModels();
       onNotice(lang === "ar" ? "اكتمل فحص التصميم." : "Printability check complete.", "success");
     } catch (error) {
@@ -77,7 +77,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
     }
     setWorking("order");
     try {
-      await api("/orders", token, {
+      await api("/orders", {
         method: "POST",
         body: JSON.stringify({ modelId: getId(selectedModel), material, color, quantity: Number(quantity), postProcessing, notes })
       });
@@ -94,7 +94,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
     event.preventDefault();
     setDesignBusy(true);
     try {
-      await api("/orders/custom-design", token, {
+      await api("/orders/custom-design", {
         method: "POST",
         body: JSON.stringify({
           designBrief,
@@ -114,7 +114,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
       setDesignBusy(false);
     }
   }
-  if (!token || !user) return <SignInPrompt t={t} onSignIn={onRequireAuth} />;
+  if (!isAuthenticated || !user) return <SignInPrompt t={t} onSignIn={onRequireAuth} />;
   return (
     <section className="content-page custom-page" dir={lang === "ar" ? "rtl" : "ltr"}>
       <div className="page-intro"><span className="overline">KOTHAR / {t.customPrint}</span><h1>{t.customTitle}</h1><p>{t.customIntro}</p></div>
@@ -123,7 +123,7 @@ export default function CustomPrintPage({ api, token, user, lang, t, onRequireAu
           <div className="panel-title"><span className="panel-index">01</span><h2>{t.uploadModel}</h2><span className="upload-hint">{t.modelLimit}</span></div>
           <div className="upload-inline"><div><strong>{uploading ? t.placingOrder : t.uploadModel}</strong><small>{t.modelLimit}</small></div><button className="button button-outline" onClick={() => fileInput.current?.click()} disabled={uploading}>{t.chooseFile}</button><input ref={fileInput} className="visually-hidden" type="file" accept=".stl,.obj,model/stl,text/plain" onChange={upload} /></div>
           {models.length > 0 && <label className="field-label">{t.currentModel}<select value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>{models.map((model) => <option key={getId(model)} value={getId(model)}>{model.originalName}</option>)}</select></label>}
-          {selectedModel ? <Suspense fallback={<div className="custom-viewer">{t.loadingProducts}</div>}><ModelViewer model={selectedModel} token={token} /></Suspense> : <div className="custom-viewer custom-viewer-empty"><span className="empty-cube">◇</span><span>{t.noModel}</span></div>}
+          {selectedModel ? <Suspense fallback={<div className="custom-viewer">{t.loadingProducts}</div>}><ModelViewer model={selectedModel} /></Suspense> : <div className="custom-viewer custom-viewer-empty"><span className="empty-cube">◇</span><span>{t.noModel}</span></div>}
           {selectedModel?.analysis && <PrintabilityReport analysis={selectedModel.analysis} lang={lang} />}
           {selectedModel && <button className="button button-outline check-button" disabled={working === "analysis"} onClick={analyze}>{working === "analysis" ? t.placingOrder : selectedModel.analysis ? t.runAgain : t.checkPrintability}<Glyph name="arrow" size={16} /></button>}
           <div className="custom-service-note"><span>✳</span>{t.customParts}</div>

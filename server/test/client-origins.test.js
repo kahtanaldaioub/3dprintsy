@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getClientOrigins } from "../src/services/clientOrigins.js";
+import { getClientOrigins, isTrustedClientOrigin } from "../src/services/clientOrigins.js";
 
 test("allows both local Vite hostnames by default", () => {
   assert.deepEqual(getClientOrigins(), [
@@ -15,4 +15,11 @@ test("parses configured origins and rejects an empty allowlist", () => {
     ["https://store.example.com", "https://admin.example.com"]
   );
   assert.throws(() => getClientOrigins(" , "), /CLIENT_ORIGIN must contain/);
+});
+
+test("allows requests without browser origins and rejects untrusted browser origins", () => {
+  const allowed = getClientOrigins();
+  assert.equal(isTrustedClientOrigin(undefined, allowed), true);
+  assert.equal(isTrustedClientOrigin("http://localhost:5173", allowed), true);
+  assert.equal(isTrustedClientOrigin("https://attacker.example", allowed), false);
 });

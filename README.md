@@ -5,7 +5,7 @@ Kothar is a bilingual English/Arabic storefront and 3D-print workshop for locall
 ## Requirements
 
 - Node.js 20 or newer
-- MongoDB running locally or a MongoDB connection string
+- MongoDB running as a replica set (a single-node replica set is sufficient locally) or a replica-set connection string
 
 ## Run locally
 
@@ -15,17 +15,18 @@ Kothar is a bilingual English/Arabic storefront and 3D-print workshop for locall
    npm install
    ```
 
-2. Copy `server/.env.example` to `server/.env`. Set `MONGO_URI` to your MongoDB instance and replace `JWT_SECRET` with a unique random secret of at least 32 characters. Add the administrator account email to `ADMIN_EMAILS`; that account must register with the same email to manage the store.
+2. Copy `server/.env.example` to `server/.env`. Set `MONGO_URI` to your MongoDB replica set and replace `JWT_SECRET` and `AI_SERVICE_API_KEY` with unique random secrets of at least 32 characters. For a local MongoDB server, configure `replication.replSetName: rs0`, initiate the single-node replica set once with `rs.initiate()`, then use the example URI. MongoDB transactions are required for safe checkout; checkout fails closed on a standalone server. Add the administrator account email to `ADMIN_EMAILS`; that account must register with the same email to manage the store.
 
-3. Optional: start the Python analysis service in its own terminal to enable the rule-based printability check for uploaded files. The storefront, checkout, orders, and custom design requests do not depend on it:
+3. Optional: set `AI_SERVICE_API_KEY` in the Python service terminal to the same secret used by the API, then start the analysis service to enable the rule-based printability check for uploaded files. Generate a shared value locally (for example, `python -c "import secrets; print(secrets.token_urlsafe(32))"`); do not commit or expose it in the browser app. The storefront, checkout, orders, and custom design requests do not depend on this service:
 
    ```powershell
    py -3 -m venv ai-service\.venv
    .\ai-service\.venv\Scripts\python.exe -m pip install -r ai-service\requirements.txt
+   $env:AI_SERVICE_API_KEY="same-value-as-server-env"
    .\ai-service\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir ai-service --host 127.0.0.1 --port 8000 --reload
    ```
 
-   If `py -3` selects an unavailable Python installation, use `python -m venv ai-service\.venv` instead. The Python service is private to the local computer by default. Its health endpoint is <http://127.0.0.1:8000/health>.
+   If `py -3` selects an unavailable Python installation, use `python -m venv ai-service\.venv` instead. Keep the service bound to `127.0.0.1` unless it is deployed behind a trusted network boundary. `POST /analyze` requires the shared `X-Service-Key`; `/health` is public. Analysis concurrency is limited to two requests per process by default; set `MAX_CONCURRENT_ANALYSES` to a positive integer to change it.
 
    To check another printer size, set `PRINTER_BUILD_VOLUME_MM` in that terminal before launching Uvicorn. For example, PowerShell: `$env:PRINTER_BUILD_VOLUME_MM="180,180,180"`. The default assumed build volume is `220,220,250` mm.
 
@@ -39,13 +40,13 @@ Kothar is a bilingual English/Arabic storefront and 3D-print workshop for locall
 
 The first launch inserts a 15-item bilingual sample catalog into MongoDB. Its prices and stock counts are fictional estimates, not verified Syrian market values. Update them in **Admin → Products** before accepting real orders. The storefront currently uses original inline SVG illustrations; the sample JPG image paths are not included in the project, and the admin form does not upload photos. Replace the illustrations when real product images are available. The administrator dashboard also manages order/payment statuses and customer accounts.
 
-Checkout records orders and reserves stock; it does not collect payment or send a payment to Sham Cash/a bank. Confirm payment with the customer offline, then update the payment status in **Admin → Orders**. Add real payment-provider integrations only after credentials and provider instructions are available.
+Checkout records orders and reserves stock in a MongoDB transaction; it does not collect payment or send a payment to Sham Cash/a bank. A MongoDB replica set is required, including for local checkout. Confirm payment with the customer offline, then update the payment status in **Admin → Orders**. Add real payment-provider integrations only after credentials and provider instructions are available.
 
 Delivery-fee defaults are starter estimates. Set `DELIVERY_FEE_LATAKIA_SYP` and `DELIVERY_FEE_OTHER_SYP` in `server/.env` to current whole-SYP fees. Pickup is free. The checkout shows 1–2 day local and 2–5 day inter-governorate estimates; replace these with confirmed service times before launch.
 
 If you use MongoDB Atlas and the API reports a connection error, open **Security → Network Access** in Atlas and add your current public IP address. Also make sure the database user in `MONGO_URI` exists and its password is URL-encoded if it contains reserved URL characters. Do not leave access open to all IP addresses. The API prints a short connection error after 10 seconds when MongoDB cannot be reached.
 
-To point the browser app at a different API origin, set `VITE_API_URL` in the client environment (for example, `http://localhost:4000/api`). `CLIENT_ORIGIN` is a comma-separated allowlist of browser origins; the local example allows both `http://localhost:5173` and `http://127.0.0.1:5173`. For deployment, set it to the exact origin(s) serving the client.
+To point the browser app at a different API origin, set `VITE_API_URL` in the client environment (for example, `http://localhost:4000/api`). `CLIENT_ORIGIN` is a comma-separated allowlist of browser origins; the local example allows both `http://localhost:5173` and `http://127.0.0.1:5173`. For deployment, set it to the exact origin(s) serving the client. Authentication uses an HttpOnly, SameSite session cookie rather than browser-readable JWT storage; configure `AUTH_COOKIE_SAME_SITE=none` only when client and API are on different sites and HTTPS is enabled.
 
 ### OctoPrint status
 
@@ -58,7 +59,7 @@ OCTOPRINT_PRINTERS=[{"id":"fdm-1","name":"FDM 1","url":"http://192.168.1.50","ap
 
 Use unique IDs containing letters, numbers, hyphens, or underscores. Each printer URL is its OctoPrint server address; add additional printer objects as needed. Keep these private addresses and API keys in the server environment only—never in client environment variables or source control. Restart the server after editing the configuration. The configured administrator must sign in again to receive the administrator dashboard flag.
 
-The printer dashboard polls every 10 seconds and displays connection state, job progress, and available temperatures. Its read-only endpoint is `GET /api/admin/printers`; a configured `ADMIN_EMAILS` address and a bearer token are required. This milestone does not start, pause, or cancel printer jobs.
+The printer dashboard polls every 10 seconds and displays connection state, job progress, and available temperatures. Its read-only endpoint is `GET /api/admin/printers`; it requires an administrator session cookie. This milestone does not start, pause, or cancel printer jobs.
 
 Run the printer status unit tests with `npm test -w server`.
 
@@ -70,8 +71,8 @@ Run the printability checker unit tests with:
 
 ## Included in this milestone
 
-- JWT sign-up/sign-in with hashed passwords and authenticated API routes.
-- Private STL/OBJ upload (25 MB limit), basic mesh-content checks, and account-scoped file delivery.
+- JWT sign-up/sign-in with hashed passwords and HttpOnly cookie-authenticated API routes.
+- Private STL/OBJ upload (25 MB and 500,000-triangle limits), bounded mesh preflight checks, and account-scoped file delivery.
 - Interactive STL/OBJ preview in Three.js.
 - Create/list orders with material, color, quantity, post-processing, and notes; customers may cancel pending orders.
 - Administrator-only, read-only OctoPrint status dashboard for configured printers.
@@ -90,16 +91,17 @@ All routes are prefixed with `/api`.
 | --- | --- | --- | --- |
 | `POST` | `/auth/register` | Public | Create an account |
 | `POST` | `/auth/login` | Public | Sign in |
-| `GET` | `/auth/me` | Bearer token | Get the current account |
-| `GET` | `/models` | Bearer token | List the current account's models |
-| `POST` | `/models` | Bearer token | Upload a model in multipart field `model` |
-| `GET` | `/models/:id/file` | Bearer token | Retrieve an owned model for preview |
-| `POST` | `/models/:id/analyze` | Bearer token | Analyze an owned model using the Python service |
-| `GET` | `/orders` | Bearer token | List the current account's orders |
-| `POST` | `/orders` | Bearer token | Request a print from an uploaded 3D model |
-| `POST` | `/orders/custom-design` | Bearer token | Request a custom design without an existing 3D file |
-| `POST` | `/orders/checkout` | Bearer token | Submit a store order request |
-| `PATCH` | `/orders/:id/cancel` | Bearer token | Cancel a pending order |
+| `GET` | `/auth/me` | HttpOnly session cookie | Get the current account |
+| `POST` | `/auth/logout` | Public | Clear the session cookie |
+| `GET` | `/models` | HttpOnly session cookie | List the current account's models |
+| `POST` | `/models` | HttpOnly session cookie | Upload a model in multipart field `model` |
+| `GET` | `/models/:id/file` | HttpOnly session cookie | Retrieve an owned model for preview |
+| `POST` | `/models/:id/analyze` | HttpOnly session cookie | Analyze an owned model using the Python service |
+| `GET` | `/orders` | HttpOnly session cookie | List the current account's orders |
+| `POST` | `/orders` | HttpOnly session cookie | Request a print from an uploaded 3D model |
+| `POST` | `/orders/custom-design` | HttpOnly session cookie | Request a custom design without an existing 3D file |
+| `POST` | `/orders/checkout` | HttpOnly session cookie | Submit a store order request |
+| `PATCH` | `/orders/:id/cancel` | HttpOnly session cookie | Cancel a pending order |
 | `GET` | `/products` | Public | Browse active products |
 | `GET` | `/store/options` | Public | Get payment and delivery options |
 | `GET` | `/admin/store/products` | Administrator | Manage products and stock |

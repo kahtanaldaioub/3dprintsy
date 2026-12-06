@@ -5,7 +5,7 @@ import { OBJLoader } from "three/addons/loaders/OBJLoader.js";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { fetchModelFile } from "./services/api.js";
 
-export default function ModelViewer({ model, token }) {
+export default function ModelViewer({ model }) {
   const hostRef = useRef(null);
   const [state, setState] = useState({ loading: true, error: "" });
 
@@ -51,7 +51,7 @@ export default function ModelViewer({ model, token }) {
     async function loadModel() {
       setState({ loading: true, error: "" });
       try {
-        const file = await fetchModelFile(model._id ?? model.id, token);
+        const file = await fetchModelFile(model._id ?? model.id);
         let loaded;
         if (model.format === "stl") {
           const geometry = new STLLoader().parse(file);
@@ -112,7 +112,7 @@ export default function ModelViewer({ model, token }) {
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [apiUrl, model, token]);
+  }, [model]);
 
   return (
     <div className="viewer">

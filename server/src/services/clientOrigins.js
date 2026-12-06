@@ -7,3 +7,7 @@ export function getClientOrigins(value = defaultClientOrigins) {
   }
   return origins;
 }
+
+export function isTrustedClientOrigin(origin, allowedOrigins) {
+  return !origin || allowedOrigins.includes(origin);
+}

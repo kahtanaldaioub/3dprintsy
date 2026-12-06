@@ -4,28 +4,27 @@ import { api } from "../services/api.js";
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("kdprints-token"));
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
-  const [checkingSession, setCheckingSession] = useState(Boolean(token));
+  const [checkingSession, setCheckingSession] = useState(true);
 
   useEffect(() => {
-    if (!token) {
-      setCheckingSession(false);
-      setUser(null);
-      return undefined;
-    }
+    localStorage.removeItem("kdprints-token");
     let active = true;
-    setCheckingSession(true);
-    api("/auth/me", token)
+    api("/auth/me")
       .then(({ user: currentUser }) => {
-        if (active) setUser(currentUser);
-      })
-      .catch(() => {
         if (active) {
-          localStorage.removeItem("kdprints-token");
-          setToken(null);
-          setUser(null);
+          setUser(currentUser);
+          setIsAuthenticated(true);
         }
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error.response?.status !== 401) {
+          console.error("Could not restore the current session.", error.message);
+        }
+        setUser(null);
+        setIsAuthenticated(false);
       })
       .finally(() => {
         if (active) setCheckingSession(false);
@@ -33,28 +32,27 @@ export function AppProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [token]);
+  }, []);
 
   function signIn(result) {
-    localStorage.setItem("kdprints-token", result.token);
     setUser(result.user);
-    setToken(result.token);
+    setIsAuthenticated(true);
   }
 
-  function signOut() {
-    localStorage.removeItem("kdprints-token");
-    setToken(null);
+  async function signOut() {
+    await api("/auth/logout", { method: "POST" });
     setUser(null);
+    setIsAuthenticated(false);
   }
 
   const value = useMemo(() => ({
     api,
-    token,
+    isAuthenticated,
     user,
     checkingSession,
     signIn,
     signOut
-  }), [token, user, checkingSession]);
+  }), [isAuthenticated, user, checkingSession]);
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

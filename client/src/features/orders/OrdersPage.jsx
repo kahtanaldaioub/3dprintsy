@@ -28,14 +28,14 @@ function OrderCard({ order, lang, t, onCancel, canceling }) {
   );
 }
 
-export default function OrdersPage({ token, orders, reloadOrders, api, lang, t, onNotice, onRequireAuth }) {
+export default function OrdersPage({ isAuthenticated, orders, reloadOrders, api, lang, t, onNotice, onRequireAuth }) {
   const [canceling, setCanceling] = useState("");
   async function cancelOrder(order) {
     if (!window.confirm(t.cancelConfirm)) return;
     const id = getId(order);
     setCanceling(id);
     try {
-      await api(`/orders/${id}/cancel`, token, { method: "PATCH" });
+      await api(`/orders/${id}/cancel`, { method: "PATCH" });
       await reloadOrders();
       onNotice(t.cancelled, "success");
     } catch (error) {
@@ -44,7 +44,7 @@ export default function OrdersPage({ token, orders, reloadOrders, api, lang, t, 
       setCanceling("");
     }
   }
-  if (!token) return <SignInPrompt t={t} onSignIn={onRequireAuth} />;
+  if (!isAuthenticated) return <SignInPrompt t={t} onSignIn={onRequireAuth} />;
   return (
     <section className="content-page" dir={lang === "ar" ? "rtl" : "ltr"}>
       <div className="page-intro"><span className="overline">KOTHAR / {t.account}</span><h1>{t.ordersTitle}</h1><p>{t.ordersIntro}</p></div>

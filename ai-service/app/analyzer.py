@@ -10,6 +10,8 @@ import trimesh
 
 MAX_FILE_BYTES = 25 * 1024 * 1024
 MAX_TRIANGLES = 500_000
+MAX_VERTICES = MAX_TRIANGLES * 3
+MAX_TEXT_LINE_CHARACTERS = 65_536
 DEFAULT_BUILD_VOLUME_MM = (220.0, 220.0, 250.0)
 DEFAULT_OVERHANG_ANGLE_DEGREES = 45.0
 DEFAULT_MIN_OVERALL_DIMENSION_MM = 0.8
@@ -68,10 +70,99 @@ def _load_mesh(contents: bytes, file_format: str) -> trimesh.Trimesh:
         raise ValueError(
             f"The model exceeds the limit of {MAX_TRIANGLES:,} triangles."
         )
+    if len(loaded.vertices) > MAX_VERTICES:
+        raise ValueError(f"The model exceeds the limit of {MAX_VERTICES:,} vertices.")
     if not np.isfinite(loaded.vertices).all():
         raise ValueError("The mesh contains invalid vertex coordinates.")
 
     return loaded
+
+
+def _preflight_obj(contents: bytes) -> None:
+    try:
+        text = contents.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise ValueError("The OBJ file must contain valid UTF-8 text.") from error
+
+    vertex_count = 0
+    triangle_count = 0
+    for line in text.splitlines():
+        if len(line) > MAX_TEXT_LINE_CHARACTERS:
+            raise ValueError("The OBJ file contains a line that is too long.")
+        record = line.partition("#")[0].strip()
+        if not record:
+            continue
+        parts = record.split()
+        if parts[0] == "v":
+            if len(parts) < 4:
+                raise ValueError("The OBJ file contains an invalid vertex.")
+            try:
+                coordinates = [float(value) for value in parts[1:4]]
+            except ValueError as error:
+                raise ValueError("The OBJ file contains an invalid vertex.") from error
+            if not all(isfinite(value) for value in coordinates):
+                raise ValueError("The OBJ file contains invalid vertex coordinates.")
+            vertex_count += 1
+            if vertex_count > MAX_VERTICES:
+                raise ValueError(f"The model exceeds the limit of {MAX_VERTICES:,} vertices.")
+        elif parts[0] == "f":
+            references = parts[1:]
+            if len(references) < 3:
+                raise ValueError("The OBJ file contains a face with fewer than three vertices.")
+            for reference in references:
+                index = reference.split("/", 1)[0]
+                try:
+                    vertex_index = int(index)
+                except ValueError as error:
+                    raise ValueError("The OBJ file contains an invalid face index.") from error
+                if vertex_index == 0:
+                    raise ValueError("The OBJ file contains an invalid face index.")
+            triangle_count += len(references) - 2
+            if triangle_count > MAX_TRIANGLES:
+                raise ValueError(
+                    f"The model exceeds the limit of {MAX_TRIANGLES:,} triangles."
+                )
+
+    if vertex_count < 3 or triangle_count < 1:
+        raise ValueError("The OBJ file does not contain a triangle mesh.")
+
+
+def _preflight_stl(contents: bytes) -> None:
+    if len(contents) >= 84:
+        triangle_count = int.from_bytes(contents[80:84], byteorder="little")
+        if 84 + triangle_count * 50 == len(contents):
+            if triangle_count < 1:
+                raise ValueError("The STL file does not contain any triangles.")
+            if triangle_count > MAX_TRIANGLES:
+                raise ValueError(
+                    f"The model exceeds the limit of {MAX_TRIANGLES:,} triangles."
+                )
+            return
+
+    try:
+        text = contents.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("The file is not a valid binary or text STL mesh.") from error
+    if not contents.lstrip().lower().startswith(b"solid"):
+        raise ValueError("The file is not a valid binary or text STL mesh.")
+
+    facet_count = 0
+    vertex_count = 0
+    for line in text.splitlines():
+        if len(line) > MAX_TEXT_LINE_CHARACTERS:
+            raise ValueError("The STL file contains a line that is too long.")
+        record = line.strip().lower()
+        if record.startswith("facet normal "):
+            facet_count += 1
+            if facet_count > MAX_TRIANGLES:
+                raise ValueError(
+                    f"The model exceeds the limit of {MAX_TRIANGLES:,} triangles."
+                )
+        elif record.startswith("vertex "):
+            vertex_count += 1
+
+    if facet_count < 1 or vertex_count != facet_count * 3:
+        raise ValueError("The text STL file does not contain a valid triangle mesh.")
 
 
 def analyze_mesh(
@@ -88,6 +179,11 @@ def analyze_mesh(
     file_format = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
     if file_format not in SUPPORTED_FORMATS:
         raise ValueError("Upload an STL or OBJ model.")
+
+    if file_format == "obj":
+        _preflight_obj(contents)
+    else:
+        _preflight_stl(contents)
 
     settings = settings or AnalysisSettings()
     mesh = _load_mesh(contents, file_format)

@@ -1,9 +1,9 @@
 import jwt from "jsonwebtoken";
+import { readAuthCookie } from "../services/authCookie.js";
 
 export function authenticate(request, response, next) {
-  const authorization = request.get("authorization") ?? "";
-  const [scheme, token] = authorization.split(" ");
-  if (scheme !== "Bearer" || !token) {
+  const token = readAuthCookie(request);
+  if (!token) {
     response.status(401).json({ message: "Sign in to continue." });
     return;
   }

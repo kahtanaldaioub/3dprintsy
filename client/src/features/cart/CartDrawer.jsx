@@ -3,7 +3,7 @@ import { Artwork, Glyph } from "../../components/Artwork.jsx";
 import { governorateArabic, governorateNames } from "../../i18n/messages.js";
 import { getId, money } from "../../lib/format.js";
 
-export default function CartDrawer({ lines, lang, t, onClose, onQuantity, onRemove, onCheckout, options, user, api, token, onOrderPlaced, onNotice }) {
+export default function CartDrawer({ lines, lang, t, onClose, onQuantity, onRemove, onCheckout, options, user, api, onOrderPlaced, onNotice }) {
   const [checkingOut, setCheckingOut] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -31,7 +31,7 @@ export default function CartDrawer({ lines, lang, t, onClose, onQuantity, onRemo
     setBusy(true);
     setError("");
     try {
-      const result = await api("/orders/checkout", token, {
+      const result = await api("/orders/checkout", {
         method: "POST",
         body: JSON.stringify({
           items: lines.map((line) => ({ productId: getId(line.product), quantity: line.quantity })),

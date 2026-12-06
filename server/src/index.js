@@ -13,7 +13,8 @@ import { orderRouter } from "./routes/orders.js";
 import { productRouter } from "./routes/products.js";
 import { storeAdminRouter } from "./routes/storeAdmin.js";
 import { storeRouter } from "./routes/store.js";
-import { getClientOrigins } from "./services/clientOrigins.js";
+import { getClientOrigins, isTrustedClientOrigin } from "./services/clientOrigins.js";
+import { authCookieOptions } from "./services/authCookie.js";
 import { parseOctoPrintPrinters } from "./services/octoprint.js";
 import { seedStarterProducts } from "./services/catalog.js";
 
@@ -35,13 +36,24 @@ const uploadDirectory = path.resolve(
 if (jwtSecret.length < 32) {
   throw new Error("JWT_SECRET must contain at least 32 characters.");
 }
+authCookieOptions();
 if (!mongoUri) {
   throw new Error("MONGO_URI must be configured before starting the API.");
 }
 
 app.disable("x-powered-by");
 app.use(helmet());
-app.use(cors({ origin: clientOrigins }));
+app.use(cors({ origin: clientOrigins, credentials: true }));
+app.use((request, response, next) => {
+  if (
+    ["POST", "PUT", "PATCH", "DELETE"].includes(request.method) &&
+    !isTrustedClientOrigin(request.get("origin"), clientOrigins)
+  ) {
+    response.status(403).json({ message: "This browser origin is not allowed to modify data." });
+    return;
+  }
+  next();
+});
 app.use(express.json({ limit: "32kb" }));
 
 app.get("/api/health", (_request, response) => {

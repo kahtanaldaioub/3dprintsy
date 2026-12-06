@@ -3,7 +3,11 @@ import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
 import { Order } from "../models/Order.js";
 import { User } from "../models/User.js";
-import { restoreOrderInventory } from "../services/inventory.js";
+import {
+  isTransactionUnavailable,
+  restoreOrderInventory,
+  withInventoryTransaction
+} from "../services/inventory.js";
 import { authenticate } from "../middleware/authenticate.js";
 import { requireAdmin } from "../middleware/requireAdmin.js";
 
@@ -110,6 +114,42 @@ storeAdminRouter.patch("/orders/:id/status", async (request, response) => {
     response.status(409).json({ message: "Cancelled orders cannot be reopened." });
     return;
   }
+  if (request.body.status === "cancelled") {
+    try {
+      const order = await withInventoryTransaction(async (session) => {
+        const cancelledOrder = await Order.findOneAndUpdate(
+          { _id: request.params.id, status: { $ne: "cancelled" } },
+          { status: "cancelled" },
+          { new: true, runValidators: true, session }
+        );
+        if (!cancelledOrder) {
+          const cancelError = new Error("The order has already been cancelled.");
+          cancelError.status = 409;
+          throw cancelError;
+        }
+        await restoreOrderInventory(cancelledOrder, session);
+        return cancelledOrder;
+      });
+      await order.populate("owner", "name email");
+      await order.populate("model", "originalName format");
+      await order.populate("items.product", "nameEn nameAr");
+      response.json({ order });
+    } catch (error) {
+      if (error.status === 409) {
+        response.status(409).json({ message: error.message });
+        return;
+      }
+      if (isTransactionUnavailable(error)) {
+        response.status(503).json({
+          message: "Order cancellation requires MongoDB to run as a replica set. Inventory was not changed."
+        });
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
+
   const order = await Order.findOneAndUpdate(
     { _id: request.params.id, status: { $ne: "cancelled" } },
     { status: request.body.status },
@@ -121,9 +161,6 @@ storeAdminRouter.patch("/orders/:id/status", async (request, response) => {
   if (!order) {
     response.status(409).json({ message: "Cancelled orders cannot be reopened." });
     return;
-  }
-  if (order.status === "cancelled") {
-    await restoreOrderInventory(order);
   }
   response.json({ order });
 });

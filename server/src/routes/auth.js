@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 import { authenticate } from "../middleware/authenticate.js";
 import { isAdminEmail } from "../middleware/requireAdmin.js";
 import { User } from "../models/User.js";
+import { clearAuthCookie, setAuthCookie } from "../services/authCookie.js";
 
 export const authRouter = Router();
 
@@ -53,7 +54,8 @@ authRouter.post("/register", authLimiter, async (request, response) => {
       email,
       passwordHash: await bcrypt.hash(password, 12)
     });
-    response.status(201).json({ token: issueToken(user), user: publicUser(user) });
+    setAuthCookie(response, issueToken(user));
+    response.set("Cache-Control", "no-store").status(201).json({ user: publicUser(user) });
   } catch (error) {
     if (error.code === 11000) {
       response.status(409).json({ message: "An account with this email already exists." });
@@ -72,10 +74,17 @@ authRouter.post("/login", authLimiter, async (request, response) => {
     response.status(401).json({ message: "Email or password is incorrect." });
     return;
   }
-  response.json({ token: issueToken(user), user: publicUser(user) });
+  setAuthCookie(response, issueToken(user));
+  response.set("Cache-Control", "no-store").json({ user: publicUser(user) });
+});
+
+authRouter.post("/logout", (_request, response) => {
+  clearAuthCookie(response);
+  response.set("Cache-Control", "no-store").status(204).end();
 });
 
 authRouter.get("/me", authenticate, async (request, response) => {
+  response.set("Cache-Control", "no-store");
   const user = await User.findById(request.userId);
   if (!user) {
     response.status(401).json({ message: "Your account is no longer available." });

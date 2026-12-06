@@ -8,6 +8,9 @@ import { ModelFile } from "../models/ModelFile.js";
 import mongoose from "mongoose";
 
 const maxFileSize = 25 * 1024 * 1024;
+const maxTriangles = 500_000;
+const maxVertices = maxTriangles * 3;
+const maxTextLineCharacters = 65_536;
 const acceptedFormats = new Set(["stl", "obj"]);
 
 function fileFormat(originalName) {
@@ -15,23 +18,72 @@ function fileFormat(originalName) {
   return acceptedFormats.has(extension) ? extension : null;
 }
 
-function validateGeometry(buffer, format) {
-  if (format === "obj") {
-    let text;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
-    } catch {
-      return false;
+function validateObj(buffer) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    return false;
+  }
+
+  let vertexCount = 0;
+  let triangleCount = 0;
+  for (const line of text.split(/\r\n|\n|\r/)) {
+    if (line.length > maxTextLineCharacters) return false;
+    const record = line.split("#", 1)[0].trim();
+    if (!record) continue;
+    const [kind, ...values] = record.split(/\s+/);
+    if (kind === "v") {
+      if (values.length < 3 || values.slice(0, 3).some((value) => !Number.isFinite(Number(value)))) {
+        return false;
+      }
+      vertexCount += 1;
+      if (vertexCount > maxVertices) return false;
+    } else if (kind === "f") {
+      if (values.length < 3) return false;
+      if (values.some((value) => !/^[+-]?\d+(?:\/[^/]*\/?[^/]*)?$/.test(value) || Number(value.split("/", 1)[0]) === 0)) {
+        return false;
+      }
+      triangleCount += values.length - 2;
+      if (triangleCount > maxTriangles) return false;
     }
-    return /^\s*v\s+[-+\d.]/m.test(text) && /^\s*f\s+[\d/+-]+/m.test(text);
+  }
+  return vertexCount >= 3 && triangleCount > 0;
+}
+
+function validateTextStl(buffer) {
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+  } catch {
+    return false;
+  }
+  if (!/^\s*solid\b/i.test(text)) return false;
+
+  let facetCount = 0;
+  let vertexCount = 0;
+  for (const line of text.split(/\r\n|\n|\r/)) {
+    if (line.length > maxTextLineCharacters) return false;
+    const record = line.trim();
+    if (/^facet\s+normal\s+/i.test(record)) facetCount += 1;
+    else if (/^vertex\s+/i.test(record)) vertexCount += 1;
+    if (facetCount > maxTriangles) return false;
+  }
+  return facetCount > 0 && vertexCount === facetCount * 3;
+}
+
+export function validateGeometry(buffer, format) {
+  if (format === "obj") {
+    return validateObj(buffer);
   }
 
   if (buffer.length >= 84) {
     const triangleCount = buffer.readUInt32LE(80);
-    if (84 + triangleCount * 50 === buffer.length && triangleCount > 0) return true;
+    if (84 + triangleCount * 50 === buffer.length) {
+      return triangleCount > 0 && triangleCount <= maxTriangles;
+    }
   }
-  const text = buffer.toString("utf8");
-  return /^\s*solid\b/i.test(text) && /\bfacet\s+normal\b/i.test(text) && /\bvertex\s+/i.test(text);
+  return validateTextStl(buffer);
 }
 
 export function modelRouter(uploadDirectory) {
@@ -39,6 +91,7 @@ export function modelRouter(uploadDirectory) {
   const analysisServiceUrl = (
     process.env.AI_SERVICE_URL ?? "http://127.0.0.1:8000"
   ).replace(/\/+$/, "");
+  const analysisServiceApiKey = process.env.AI_SERVICE_API_KEY ?? "";
   const storage = multer.diskStorage({
     destination: uploadDirectory,
     filename: (_request, _file, callback) => callback(null, `${randomUUID()}.upload`)
@@ -115,6 +168,12 @@ export function modelRouter(uploadDirectory) {
       response.status(404).json({ message: "Model not found." });
       return;
     }
+    if (analysisServiceApiKey.length < 32) {
+      response.status(503).json({
+        message: "Printability analysis requires the same random AI_SERVICE_API_KEY of at least 32 characters on the API and Python service."
+      });
+      return;
+    }
 
     const modelPath = path.join(uploadDirectory, model.storageName);
     const contents = await readFile(modelPath);
@@ -132,6 +191,7 @@ export function modelRouter(uploadDirectory) {
       serviceResponse = await fetch(`${analysisServiceUrl}/analyze`, {
         method: "POST",
         body: form,
+        headers: { "X-Service-Key": analysisServiceApiKey },
         signal: AbortSignal.timeout(60_000)
       });
     } catch (error) {
@@ -155,9 +215,17 @@ export function modelRouter(uploadDirectory) {
         typeof result?.detail === "string"
           ? result.detail
           : "Printability analysis could not process this model.";
-      response
-        .status(serviceResponse.status < 500 ? 422 : 502)
-        .json({ message: detail });
+      if (serviceResponse.status === 429) {
+        response.set("Retry-After", serviceResponse.headers.get("retry-after") ?? "5");
+      }
+      const status = serviceResponse.status === 429
+        ? 429
+        : serviceResponse.status === 413
+          ? 413
+          : serviceResponse.status < 500
+            ? 422
+            : 502;
+      response.status(status).json({ message: detail });
       return;
     }
 

@@ -4,6 +4,7 @@ export const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4000/ap
 
 const client = axios.create({
   baseURL: API_URL,
+  withCredentials: true,
   headers: { Accept: "application/json" }
 });
 
@@ -11,7 +12,7 @@ function requestError(error) {
   return new Error(error.response?.data?.message ?? error.message ?? "The request could not be completed.");
 }
 
-export async function api(path, token, options = {}) {
+export async function api(path, options = {}) {
   try {
     const response = await client.request({
       url: path,
@@ -19,7 +20,6 @@ export async function api(path, token, options = {}) {
       data: options.body,
       headers: {
         ...options.headers,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.body && !(options.body instanceof FormData) ? { "Content-Type": "application/json" } : {})
       }
     });
@@ -29,10 +29,9 @@ export async function api(path, token, options = {}) {
   }
 }
 
-export async function fetchModelFile(modelId, token) {
+export async function fetchModelFile(modelId) {
   try {
     const response = await client.get(`/models/${modelId}/file`, {
-      headers: { Authorization: `Bearer ${token}` },
       responseType: "arraybuffer"
     });
     return response.data;
