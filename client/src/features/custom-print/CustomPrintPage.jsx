@@ -25,7 +25,7 @@ export default function CustomPrintPage({ api, isAuthenticated, user, lang, t, o
   const [designColor, setDesignColor] = useState("Natural");
   const [designNotes, setDesignNotes] = useState("");
   const [generationInput, setGenerationInput] = useState({
-    description: "A stable desk phone stand with a cable opening.",
+    description: "A compact desk organizer with compartments for pens and small tools.",
     width: "90",
     depth: "100",
     height: "80",

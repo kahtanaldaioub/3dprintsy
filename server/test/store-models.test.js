@@ -49,30 +49,51 @@ test("keeps uploaded-file custom print orders tied to a model", () => {
   assert.ok(order.validateSync().errors.model);
 });
 
-test("validates generated phone-stand metadata on the existing model record", () => {
+test("validates AI-generated CAD metadata on the existing model record", () => {
   const model = new ModelFile({
     owner,
-    originalName: "ai-phone-stand.stl",
+    originalName: "ai-generated-model.stl",
     format: "stl",
     size: 1024,
     storageName: "generated.upload",
     generation: {
       provider: "openrouter",
       providerModel: "openrouter/free",
+      description: "A compact desk organizer with compartments for pens and small tools.",
+      designPreferences: "Minimal form.",
+      printingRequirements: "FDM PLA.",
+      dimensionsMm: { width: 90, depth: 100, height: 80 },
+      wallThicknessMm: 3,
+      geometry: {
+        type: "cube",
+        size: [60, 40, 20],
+        center: false
+      },
+      generatedAt: new Date()
+    }
+  });
+
+  assert.equal(model.validateSync(), undefined);
+});
+
+test("continues to read existing phone-stand generation metadata", () => {
+  const model = new ModelFile({
+    owner,
+    originalName: "ai-phone-stand.stl",
+    format: "stl",
+    size: 1024,
+    storageName: "legacy-generated.upload",
+    generation: {
+      provider: "openrouter",
+      providerModel: "openrouter/free",
       objectType: "phone_stand",
-      description: "A stable desk phone stand with a cable opening.",
+      description: "A stable desk phone stand.",
       designPreferences: "Minimal form.",
       printingRequirements: "FDM PLA.",
       dimensionsMm: { width: 90, depth: 100, height: 80 },
       wallThicknessMm: 3,
       features: ["front_lip", "inclined_back_panel", "rear_support_rib"],
-      geometryParameters: {
-        inclineDegrees: 20,
-        baseThicknessMm: 3,
-        lipHeightMm: 10,
-        lipDepthMm: 12,
-        rearSupportThicknessMm: 4
-      },
+      geometryParameters: { inclineDegrees: 20 },
       generatedAt: new Date()
     }
   });

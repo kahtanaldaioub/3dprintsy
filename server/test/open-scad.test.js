@@ -2,35 +2,78 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { buildPhoneStandScad, exportPhoneStandStl, OpenScadError } from "../src/services/openScad.js";
+import { buildCadScad, exportCadStl, OpenScadError } from "../src/services/openScad.js";
 
 const plan = {
-  objectType: "phone_stand",
   dimensionsMm: { width: 90, depth: 100, height: 80 },
-  wallThicknessMm: 3,
-  features: ["front_lip", "inclined_back_panel", "rear_support_rib", "cable_slot"],
-  geometryParameters: {
-    inclineDegrees: 20,
-    baseThicknessMm: 3,
-    lipHeightMm: 10,
-    lipDepthMm: 12,
-    rearSupportThicknessMm: 4
+  geometry: {
+    type: "difference",
+    children: [
+      { type: "cube", size: [60, 40, 20], center: false },
+      {
+        type: "translate",
+        offset: [30, 20, -1],
+        child: { type: "cylinder", height: 22, radius: 6, center: false, facets: 24 }
+      }
+    ]
   }
 };
 
-test("builds a fixed OpenSCAD phone-stand template from numeric parameters", () => {
-  const source = buildPhoneStandScad(plan);
+test("compiles validated structured CAD nodes into OpenSCAD source", () => {
+  const source = buildCadScad(plan);
 
-  assert.match(source, /width = 90;/);
-  assert.match(source, /depth = 100;/);
-  assert.match(source, /height = 80;/);
-  assert.match(source, /translate\(\[width \/ 2 - 5/);
-  assert.doesNotMatch(source, /A stable desk phone stand/);
+  assert.match(source, /difference\(\)/);
+  assert.match(source, /cube\(\[60, 40, 20\], center=false\)/);
+  assert.match(source, /cylinder\(h=22, r=6, center=false, \$fn=24\)/);
+  assert.doesNotMatch(source, /objectDescription|sourceCode|import\(/);
 });
 
-test("rejects unknown geometry features instead of placing them in OpenSCAD source", () => {
+test("supports spheres, unions, and transformed primitives within the size envelope", () => {
+  const source = buildCadScad({
+    dimensionsMm: { width: 90, depth: 100, height: 80 },
+    geometry: {
+      type: "union",
+      children: [
+        {
+          type: "translate",
+          offset: [20, 20, 20],
+          child: { type: "sphere", radius: 10, facets: 16 }
+        },
+        {
+          type: "translate",
+          offset: [50, 50, 10],
+          child: {
+            type: "rotate",
+            angles: [0, 0, 45],
+            child: { type: "cube", size: [20, 10, 10], center: true }
+          }
+        }
+      ]
+    }
+  });
+
+  assert.match(source, /union\(\)/);
+  assert.match(source, /sphere\(r=10, \$fn=16\)/);
+  assert.match(source, /rotate\(\[0, 0, 45\]\)/);
+});
+
+test("rejects untrusted code and geometry outside the target envelope", () => {
   assert.throws(
-    () => buildPhoneStandScad({ ...plan, features: [...plan.features, "cube(100);"] }),
+    () => buildCadScad({
+      ...plan,
+      geometry: { type: "raw", source: "cube(100);" }
+    }),
+    (error) => error instanceof OpenScadError && error.status === 422
+  );
+  assert.throws(
+    () => buildCadScad({
+      ...plan,
+      geometry: {
+        type: "translate",
+        offset: [40, 20, 0],
+        child: { type: "cube", size: [60, 40, 20], center: false }
+      }
+    }),
     (error) => error instanceof OpenScadError && error.status === 422
   );
 });
@@ -39,7 +82,7 @@ test("exports an STL with the configured CLI and removes temporary source files"
   let source;
   let executable;
   const output = Buffer.from("mock-stl");
-  const result = await exportPhoneStandStl(plan, {
+  const result = await exportCadStl(plan, {
     executable: "openscad-test",
     spawnImpl: (command, args) => {
       executable = command;
@@ -56,13 +99,13 @@ test("exports an STL with the configured CLI and removes temporary source files"
   });
 
   assert.equal(executable, "openscad-test");
-  assert.match(source, /width = 90;/);
+  assert.match(source, /difference\(\)/);
   assert.deepEqual(result, output);
 });
 
 test("reports a missing OpenSCAD executable as a service configuration error", async () => {
   await assert.rejects(
-    exportPhoneStandStl(plan, {
+    exportCadStl(plan, {
       spawnImpl: () => {
         const child = new EventEmitter();
         child.stderr = new EventEmitter();

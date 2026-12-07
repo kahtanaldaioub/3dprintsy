@@ -4,7 +4,7 @@ const modelGenerationSchema = new mongoose.Schema(
   {
     provider: { type: String, enum: ["openrouter"], required: true },
     providerModel: { type: String, required: true },
-    objectType: { type: String, enum: ["phone_stand"], required: true },
+    objectType: { type: String, enum: ["phone_stand"] },
     description: { type: String, required: true, maxlength: 1200 },
     designPreferences: { type: String, maxlength: 800, default: "" },
     printingRequirements: { type: String, required: true, maxlength: 800 },
@@ -14,8 +14,9 @@ const modelGenerationSchema = new mongoose.Schema(
       height: { type: Number, required: true }
     },
     wallThicknessMm: { type: Number, required: true },
-    features: { type: [String], required: true },
-    geometryParameters: { type: mongoose.Schema.Types.Mixed, required: true },
+    features: [String],
+    geometryParameters: mongoose.Schema.Types.Mixed,
+    geometry: mongoose.Schema.Types.Mixed,
     generatedAt: { type: Date, required: true }
   },
   { _id: false, strict: "throw" }

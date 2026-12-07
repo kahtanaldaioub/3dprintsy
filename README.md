@@ -73,7 +73,7 @@ Run the printability checker unit tests with:
 
 - JWT sign-up/sign-in with hashed passwords and HttpOnly cookie-authenticated API routes.
 - Private STL/OBJ upload (25 MB and 500,000-triangle limits), bounded mesh preflight checks, and account-scoped file delivery.
-- Server-side OpenRouter free-model planning for phone stands with strict structured-output validation, trusted OpenSCAD template export, stored model metadata, interactive preview, and an automatic printability report when the Python service is available.
+- Server-side OpenRouter CAD planning with strict geometry validation, trusted OpenSCAD compilation, stored model metadata, interactive preview, and an automatic printability report when the Python service is available.
 - Interactive STL/OBJ preview in Three.js.
 - Create/list orders with material, color, quantity, post-processing, and notes; customers may cancel pending orders.
 - Administrator-only, read-only OctoPrint status dashboard for configured printers.
@@ -82,7 +82,7 @@ Run the printability checker unit tests with:
 
 The first-pass analysis reports mesh closure, face winding, degenerate faces, disconnected components, dimensions/build-volume fit, and potential overhang area for the uploaded orientation. Results are saved with the model. It does not measure local wall thickness, simulate slicing, predict print success, or verify STL/OBJ units. Configure the assumed printer bounds in the Python service environment with `PRINTER_BUILD_VOLUME_MM` (three comma-separated dimensions, defaults to `220,220,250`). Other rule thresholds are configurable with `MAX_OVERHANG_ANGLE_DEGREES` and `MIN_OVERALL_DIMENSION_MM`; the latter flags a small overall bounding-box dimension, not an individual thin wall.
 
-The AI 3D generator currently creates phone stands only. OpenRouter's free-model router returns JSON; the backend validates it against a strict schema and supplies only validated numeric values and allowlisted features to a server-owned OpenSCAD template. AI-produced source code is never executed. Generated STLs are saved with the user's models and passed to the existing Python printability service.
+The AI 3D generator converts descriptions into bounded CAD trees built from cubes, cylinders, spheres, boolean operations, and transforms. The backend validates every node and compiles only those approved operations into OpenSCAD; AI-produced source code is never executed. This supports many simple mechanical and household shapes, but not every possible organic or intricate model. Generated STLs are saved with the user's models and passed to the existing Python printability service.
 
 Uploads are stored in `server/uploads` by default and should be backed up or moved to private object storage before deployment. The store supports configurable payment methods in the backend registry, but payments are manual/offline in this milestone. It does not include a payment gateway, trained AI models, shipping-provider integration, or printer dispatch.
 
@@ -98,7 +98,7 @@ All routes are prefixed with `/api`.
 | `POST` | `/auth/logout` | Public | Clear the session cookie |
 | `GET` | `/models` | HttpOnly session cookie | List the current account's models |
 | `POST` | `/models` | HttpOnly session cookie | Upload a model in multipart field `model` |
-| `POST` | `/models/generate` | HttpOnly session cookie | Generate and store a phone-stand STL using OpenRouter and OpenSCAD |
+| `POST` | `/models/generate` | HttpOnly session cookie | Generate and store a validated CAD STL using OpenRouter and OpenSCAD |
 | `GET` | `/models/:id/file` | HttpOnly session cookie | Retrieve an owned model for preview |
 | `POST` | `/models/:id/analyze` | HttpOnly session cookie | Analyze an owned model using the Python service |
 | `GET` | `/orders` | HttpOnly session cookie | List the current account's orders |

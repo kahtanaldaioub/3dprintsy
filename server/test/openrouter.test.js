@@ -1,26 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { generatePhoneStandPlan, OpenRouterServiceError, validatePhoneStandInput } from "../src/services/openrouter.js";
+import { generateCadPlan, OpenRouterServiceError, validateCadInput } from "../src/services/openrouter.js";
 
 const input = {
-  description: "A stable desk phone stand with a cable opening.",
+  description: "A compact desk organizer with compartments for pens and small tools.",
   dimensionsMm: { width: 90, depth: 100, height: 80 },
   wallThicknessMm: 3,
-  designPreferences: "Minimal form with a comfortable viewing angle.",
+  designPreferences: "Minimal form with rounded-looking edges.",
   printingRequirements: "FDM PLA, flat base, and no generated supports."
 };
 
 const plan = {
-  objectType: "phone_stand",
-  dimensionsMm: { width: 90, depth: 100, height: 80 },
-  wallThicknessMm: 3,
-  features: ["front_lip", "inclined_back_panel", "rear_support_rib", "cable_slot"],
-  geometryParameters: {
-    inclineDegrees: 20,
-    baseThicknessMm: 3,
-    lipHeightMm: 10,
-    lipDepthMm: 12,
-    rearSupportThicknessMm: 4
+  geometry: {
+    type: "difference",
+    children: [
+      { type: "cube", size: [60, 40, 20], center: false },
+      {
+        type: "translate",
+        offset: [30, 20, -1],
+        child: { type: "cylinder", height: 22, radius: 6, center: false, facets: 24 }
+      }
+    ]
   }
 };
 
@@ -40,16 +40,16 @@ function rawProviderResponse(result, status = 200) {
   });
 }
 
-test("validates the phone-stand input and rejects unsafe dimensions", () => {
-  assert.deepEqual(validatePhoneStandInput(input), input);
-  assert.equal(validatePhoneStandInput({ ...input, dimensionsMm: { ...input.dimensionsMm, width: 0 } }), null);
-  assert.equal(validatePhoneStandInput({ ...input, unexpected: "extra" }), null);
+test("validates general CAD input and rejects unsafe dimensions", () => {
+  assert.deepEqual(validateCadInput(input), input);
+  assert.equal(validateCadInput({ ...input, dimensionsMm: { ...input.dimensionsMm, width: 0 } }), null);
+  assert.equal(validateCadInput({ ...input, unexpected: "extra" }), null);
 });
 
-test("requests OpenRouter free-model JSON and validates the returned plan", async () => {
+test("requests OpenRouter JSON and validates generated CAD geometry", async () => {
   let capturedUrl;
   let capturedOptions;
-  const result = await generatePhoneStandPlan(input, {
+  const result = await generateCadPlan(input, {
     apiKey: "test-key",
     fetchImpl: async (url, options) => {
       capturedUrl = url;
@@ -65,54 +65,37 @@ test("requests OpenRouter free-model JSON and validates the returned plan", asyn
   assert.equal(body.response_format.type, "json_object");
   assert.equal(capturedOptions.headers["HTTP-Referer"], "http://localhost:5173");
   assert.equal(body.messages[1].content.includes("90"), true);
-  assert.equal(body.messages[0].content.includes('"lipHeightMm":{"minimum":5,"maximum":20}'), true);
-  assert.equal(result.dimensionsMm.width, 90);
-  assert.equal(result.geometryParameters.inclineDegrees, 20);
+  assert.equal(body.messages[0].content.includes("Boolean nodes use type union"), true);
+  assert.deepEqual(result.dimensionsMm, input.dimensionsMm);
+  assert.equal(result.geometry.type, "difference");
 });
 
-test("rejects extra fields and altered requested dimensions from OpenRouter", async () => {
-  await assert.rejects(
-    generatePhoneStandPlan(input, {
-      apiKey: "test-key",
-      fetchImpl: async () => providerResponse({ ...plan, sourceCode: "cube(1);" })
-    }),
-    (error) => error instanceof OpenRouterServiceError && error.status === 502
-  );
-  await assert.rejects(
-    generatePhoneStandPlan(input, {
-      apiKey: "test-key",
-      fetchImpl: async () => providerResponse({
-        ...plan,
-        dimensionsMm: { ...plan.dimensionsMm, width: 91 }
-      })
-    }),
-    (error) => error instanceof OpenRouterServiceError && error.code === "invalid_plan_dimensions"
-  );
-  await assert.rejects(
-    generatePhoneStandPlan(input, {
-      apiKey: "test-key",
-      fetchImpl: async () => providerResponse({
-        ...plan,
-        geometryParameters: { ...plan.geometryParameters, inclineDegrees: 40 }
-      })
-    }),
-    (error) =>
-      error instanceof OpenRouterServiceError &&
-      error.code === "invalid_geometry_parameters" &&
-      error.message.includes("inclineDegrees (10-35 degrees)")
-  );
+test("rejects arbitrary code, malformed nodes, and geometry outside the requested bounds", async () => {
+  for (const invalidPlan of [
+    { geometry: { type: "cube", size: [60, 40, 20], center: false, sourceCode: "cube(1);" } },
+    { geometry: { type: "import", path: "/etc/passwd" } },
+    { geometry: { type: "translate", offset: [40, 20, 0], child: { type: "cube", size: [60, 40, 20], center: false } } }
+  ]) {
+    await assert.rejects(
+      generateCadPlan(input, {
+        apiKey: "test-key",
+        fetchImpl: async () => providerResponse(invalidPlan)
+      }),
+      (error) => error instanceof OpenRouterServiceError && error.code === "invalid_geometry_plan"
+    );
+  }
 });
 
 test("accepts parsed JSON objects and text-block content from OpenRouter", async () => {
-  const parsedResult = await generatePhoneStandPlan(input, {
+  const parsedResult = await generateCadPlan(input, {
     apiKey: "test-key",
     fetchImpl: async () => rawProviderResponse({
       choices: [{ message: { parsed: plan } }]
     })
   });
-  assert.equal(parsedResult.dimensionsMm.width, 90);
+  assert.equal(parsedResult.geometry.type, "difference");
 
-  const textBlockResult = await generatePhoneStandPlan(input, {
+  const textBlockResult = await generateCadPlan(input, {
     apiKey: "test-key",
     fetchImpl: async () => rawProviderResponse({
       choices: [{
@@ -122,16 +105,16 @@ test("accepts parsed JSON objects and text-block content from OpenRouter", async
       }]
     })
   });
-  assert.equal(textBlockResult.geometryParameters.inclineDegrees, 20);
+  assert.equal(textBlockResult.geometry.children[0].type, "cube");
 });
 
 test("maps missing keys, provider access denial, free-model limits, and malformed JSON explicitly", async () => {
   await assert.rejects(
-    generatePhoneStandPlan(input, { apiKey: "" }),
+    generateCadPlan(input, { apiKey: "" }),
     (error) => error instanceof OpenRouterServiceError && error.status === 503
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => new Response(
         JSON.stringify({ error: { message: "Forbidden" } }),
@@ -141,7 +124,7 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
     (error) => error instanceof OpenRouterServiceError && error.code === "provider_access_denied"
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => new Response(
         JSON.stringify({ error: { message: "Invalid API Key" } }),
@@ -151,7 +134,7 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
     (error) => error instanceof OpenRouterServiceError && error.code === "invalid_api_key"
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => new Response(
         JSON.stringify({ error: { message: "No free models available" } }),
@@ -161,7 +144,7 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
     (error) => error instanceof OpenRouterServiceError && error.code === "free_model_unavailable"
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => new Response("{}", {
         status: 429,
@@ -171,7 +154,7 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
     (error) => error instanceof OpenRouterServiceError && error.status === 429 && error.retryAfter === "9"
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => rawProviderResponse({
         model: "openrouter/free",
@@ -184,7 +167,7 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
       error.message.includes("finish reason length")
   );
   await assert.rejects(
-    generatePhoneStandPlan(input, {
+    generateCadPlan(input, {
       apiKey: "test-key",
       fetchImpl: async () => new Response("{", { status: 200 })
     }),

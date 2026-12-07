@@ -6,8 +6,8 @@ import multer from "multer";
 import { authenticate } from "../middleware/authenticate.js";
 import { ModelFile } from "../models/ModelFile.js";
 import mongoose from "mongoose";
-import { generatePhoneStandPlan, OpenRouterServiceError, validatePhoneStandInput } from "../services/openrouter.js";
-import { exportPhoneStandStl, OpenScadError } from "../services/openScad.js";
+import { generateCadPlan, OpenRouterServiceError, validateCadInput } from "../services/openrouter.js";
+import { exportCadStl, OpenScadError } from "../services/openScad.js";
 import { PrintabilityServiceError, requestPrintabilityAnalysis } from "../services/printability.js";
 
 const maxFileSize = 25 * 1024 * 1024;
@@ -121,17 +121,17 @@ export function modelRouter(uploadDirectory) {
   });
 
   router.post("/generate", async (request, response) => {
-    const input = validatePhoneStandInput(request.body);
+    const input = validateCadInput(request.body);
     if (!input) {
       response.status(400).json({
-        message: "Enter a phone-stand description, valid dimensions, wall thickness, design preferences, and print requirements."
+        message: "Enter a model description, valid target dimensions, wall thickness, design preferences, and print requirements."
       });
       return;
     }
 
     let plan;
     try {
-      plan = await generatePhoneStandPlan(input);
+      plan = await generateCadPlan(input);
     } catch (error) {
       if (!(error instanceof OpenRouterServiceError)) throw error;
       if (error.retryAfter) response.set("Retry-After", error.retryAfter);
@@ -141,7 +141,7 @@ export function modelRouter(uploadDirectory) {
 
     let contents;
     try {
-      contents = await exportPhoneStandStl(plan);
+      contents = await exportCadStl(plan);
     } catch (error) {
       if (!(error instanceof OpenScadError)) throw error;
       response.status(error.status).json({ message: error.message, code: error.code });
@@ -167,21 +167,19 @@ export function modelRouter(uploadDirectory) {
     try {
       model = await ModelFile.create({
         owner: request.userId,
-        originalName: "ai-phone-stand.stl",
+        originalName: "ai-generated-model.stl",
         format: "stl",
         size: contents.length,
         storageName,
         generation: {
           provider: "openrouter",
           providerModel: "openrouter/free",
-          objectType: plan.objectType,
           description: input.description,
           designPreferences: input.designPreferences,
           printingRequirements: input.printingRequirements,
           dimensionsMm: plan.dimensionsMm,
           wallThicknessMm: plan.wallThicknessMm,
-          features: plan.features,
-          geometryParameters: plan.geometryParameters,
+          geometry: plan.geometry,
           generatedAt: new Date()
         }
       });
@@ -214,6 +212,17 @@ export function modelRouter(uploadDirectory) {
       analysisMessage = error.message;
     }
 
+    const analyzedDimensions = analysis?.dimensions_mm;
+    const previewDimensionsMm = Array.isArray(analyzedDimensions) &&
+      analyzedDimensions.length === 3 &&
+      analyzedDimensions.every((dimension) => Number.isFinite(Number(dimension)))
+      ? {
+          width: Number(analyzedDimensions[0]),
+          depth: Number(analyzedDimensions[1]),
+          height: Number(analyzedDimensions[2])
+        }
+      : plan.dimensionsMm;
+
     response.status(201).json({
       generationStatus: "completed",
       model: {
@@ -235,7 +244,7 @@ export function modelRouter(uploadDirectory) {
         modelId: model.id,
         fileUrl: `/models/${model.id}/file`,
         format: model.format,
-        dimensionsMm: plan.dimensionsMm,
+        dimensionsMm: previewDimensionsMm,
         viewer: "threejs"
       }
     });
