@@ -8,3 +8,5 @@ ai-service/.venv/
 ai-service/__pycache__/
 ai-service/**/__pycache__/
 ai-service/.pytest_cache/
+**/.venv/
+**/.venv/
