@@ -114,7 +114,7 @@ function validatePlan(plan, input) {
 export async function generateCadPlan(input, {
   apiKey = process.env.OPENROUTER_API_KEY ?? "",
   fetchImpl = fetch,
-  timeoutMs = 30_000
+  timeoutMs = 60_000
 } = {}) {
   if (!apiKey.trim()) {
     throw new OpenRouterServiceError(
@@ -124,6 +124,7 @@ export async function generateCadPlan(input, {
     );
   }
 
+  const requestSignal = AbortSignal.timeout(timeoutMs);
   let response;
   try {
     response = await fetchImpl(openRouterChatEndpoint, {
@@ -157,10 +158,10 @@ export async function generateCadPlan(input, {
           }
         ]
       }),
-      signal: AbortSignal.timeout(timeoutMs)
+      signal: requestSignal
     });
   } catch (error) {
-    if (error.name === "TimeoutError" || error.name === "AbortError") {
+    if (requestSignal.aborted || error.name === "TimeoutError" || error.name === "AbortError") {
       throw new OpenRouterServiceError(
         504,
         "provider_timeout",
@@ -225,12 +226,19 @@ export async function generateCadPlan(input, {
   let responseText;
   try {
     responseText = await response.text();
-  } catch {
+  } catch (error) {
     const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim() || "unknown";
+    if (requestSignal.aborted || error.name === "TimeoutError" || error.name === "AbortError") {
+      throw new OpenRouterServiceError(
+        504,
+        "provider_timeout",
+        "OpenRouter timed out while generating the CAD response. Please retry."
+      );
+    }
     throw new OpenRouterServiceError(
       503,
       "provider_response_unavailable",
-      `OpenRouter's response body could not be read (HTTP ${response.status}, content type ${contentType}). Please retry.`
+      `OpenRouter's response body could not be read (HTTP ${response.status}, content type ${contentType}, ${error.name}). Please retry.`
     );
   }
   if (Buffer.byteLength(responseText) > responseLimitBytes) {

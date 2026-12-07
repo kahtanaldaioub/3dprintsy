@@ -212,4 +212,21 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
       error.code === "provider_response_unavailable" &&
       error.message.includes("HTTP 200, content type application/json")
   );
+  await assert.rejects(
+    generateCadPlan(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        headers: new Headers({ "content-type": "application/json" }),
+        text: async () => {
+          throw new DOMException("The operation was aborted.", "AbortError");
+        }
+      })
+    }),
+    (error) =>
+      error instanceof OpenRouterServiceError &&
+      error.status === 504 &&
+      error.code === "provider_timeout"
+  );
 });
