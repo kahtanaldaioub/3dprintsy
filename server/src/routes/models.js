@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router } from "express";
 import multer from "multer";
 import { authenticate } from "../middleware/authenticate.js";
 import { ModelFile } from "../models/ModelFile.js";
 import mongoose from "mongoose";
+import { generatePhoneStandPlan, OpenRouterServiceError, validatePhoneStandInput } from "../services/openrouter.js";
+import { exportPhoneStandStl, OpenScadError } from "../services/openScad.js";
+import { PrintabilityServiceError, requestPrintabilityAnalysis } from "../services/printability.js";
 
 const maxFileSize = 25 * 1024 * 1024;
 const maxTriangles = 500_000;
@@ -117,6 +120,127 @@ export function modelRouter(uploadDirectory) {
     response.json({ models });
   });
 
+  router.post("/generate", async (request, response) => {
+    const input = validatePhoneStandInput(request.body);
+    if (!input) {
+      response.status(400).json({
+        message: "Enter a phone-stand description, valid dimensions, wall thickness, design preferences, and print requirements."
+      });
+      return;
+    }
+
+    let plan;
+    try {
+      plan = await generatePhoneStandPlan(input);
+    } catch (error) {
+      if (!(error instanceof OpenRouterServiceError)) throw error;
+      if (error.retryAfter) response.set("Retry-After", error.retryAfter);
+      response.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
+
+    let contents;
+    try {
+      contents = await exportPhoneStandStl(plan);
+    } catch (error) {
+      if (!(error instanceof OpenScadError)) throw error;
+      response.status(error.status).json({ message: error.message, code: error.code });
+      return;
+    }
+
+    if (contents.length > maxFileSize) {
+      response.status(413).json({ message: "The generated model exceeds the 25 MB upload limit." });
+      return;
+    }
+    if (!validateGeometry(contents, "stl")) {
+      response.status(502).json({
+        message: "OpenSCAD produced an invalid STL file. Please try generating the model again."
+      });
+      return;
+    }
+
+    const storageName = `${randomUUID()}.upload`;
+    const modelPath = path.join(uploadDirectory, storageName);
+    await writeFile(modelPath, contents, { flag: "wx" });
+
+    let model;
+    try {
+      model = await ModelFile.create({
+        owner: request.userId,
+        originalName: "ai-phone-stand.stl",
+        format: "stl",
+        size: contents.length,
+        storageName,
+        generation: {
+          provider: "openrouter",
+          providerModel: "openrouter/free",
+          objectType: plan.objectType,
+          description: input.description,
+          designPreferences: input.designPreferences,
+          printingRequirements: input.printingRequirements,
+          dimensionsMm: plan.dimensionsMm,
+          wallThicknessMm: plan.wallThicknessMm,
+          features: plan.features,
+          geometryParameters: plan.geometryParameters,
+          generatedAt: new Date()
+        }
+      });
+    } catch (error) {
+      await unlink(modelPath);
+      throw error;
+    }
+
+    let analysis = null;
+    let analysisStatus = "unavailable";
+    let analysisMessage = "";
+    try {
+      analysis = await requestPrintabilityAnalysis({
+        serviceUrl: analysisServiceUrl,
+        apiKey: analysisServiceApiKey,
+        contents,
+        filename: model.originalName
+      });
+      model.analysis = analysis;
+      model.analyzedAt = new Date();
+      try {
+        await model.save();
+        analysisStatus = "completed";
+      } catch (error) {
+        console.error(`Could not save printability results for generated model ${model.id}.`);
+        analysisMessage = "The STL was saved, but its printability report could not be saved.";
+      }
+    } catch (error) {
+      if (!(error instanceof PrintabilityServiceError)) throw error;
+      analysisMessage = error.message;
+    }
+
+    response.status(201).json({
+      generationStatus: "completed",
+      model: {
+        id: model.id,
+        originalName: model.originalName,
+        format: model.format,
+        size: model.size,
+        createdAt: model.createdAt,
+        generation: model.generation,
+        analysis: model.analysis,
+        analyzedAt: model.analyzedAt
+      },
+      printability: {
+        status: analysisStatus,
+        analysis,
+        message: analysisMessage || null
+      },
+      preview: {
+        modelId: model.id,
+        fileUrl: `/models/${model.id}/file`,
+        format: model.format,
+        dimensionsMm: plan.dimensionsMm,
+        viewer: "threejs"
+      }
+    });
+  });
+
   router.post("/", upload.single("model"), async (request, response) => {
     if (!request.file) {
       response.status(400).json({ message: "Choose an STL or OBJ file to upload." });
@@ -168,64 +292,20 @@ export function modelRouter(uploadDirectory) {
       response.status(404).json({ message: "Model not found." });
       return;
     }
-    if (analysisServiceApiKey.length < 32) {
-      response.status(503).json({
-        message: "Printability analysis requires the same random AI_SERVICE_API_KEY of at least 32 characters on the API and Python service."
-      });
-      return;
-    }
-
     const modelPath = path.join(uploadDirectory, model.storageName);
     const contents = await readFile(modelPath);
-    const form = new FormData();
-    form.append(
-      "model",
-      new Blob([contents], {
-        type: model.format === "obj" ? "text/plain" : "model/stl"
-      }),
-      model.originalName
-    );
-
-    let serviceResponse;
+    let result;
     try {
-      serviceResponse = await fetch(`${analysisServiceUrl}/analyze`, {
-        method: "POST",
-        body: form,
-        headers: { "X-Service-Key": analysisServiceApiKey },
-        signal: AbortSignal.timeout(60_000)
+      result = await requestPrintabilityAnalysis({
+        serviceUrl: analysisServiceUrl,
+        apiKey: analysisServiceApiKey,
+        contents,
+        filename: model.originalName
       });
     } catch (error) {
-      const timedOut = error.name === "TimeoutError";
-      console.error(
-        `Printability service request ${timedOut ? "timed out" : "failed"} for model ${model.id}.`
-      );
-      response
-        .status(timedOut ? 504 : 503)
-        .json({
-          message: timedOut
-            ? "Printability analysis took too long. Please try again."
-            : "Printability analysis is unavailable. Make sure the Python service is running."
-        });
-      return;
-    }
-
-    const result = await serviceResponse.json().catch(() => null);
-    if (!serviceResponse.ok) {
-      const detail =
-        typeof result?.detail === "string"
-          ? result.detail
-          : "Printability analysis could not process this model.";
-      if (serviceResponse.status === 429) {
-        response.set("Retry-After", serviceResponse.headers.get("retry-after") ?? "5");
-      }
-      const status = serviceResponse.status === 429
-        ? 429
-        : serviceResponse.status === 413
-          ? 413
-          : serviceResponse.status < 500
-            ? 422
-            : 502;
-      response.status(status).json({ message: detail });
+      if (!(error instanceof PrintabilityServiceError)) throw error;
+      if (error.retryAfter) response.set("Retry-After", error.retryAfter);
+      response.status(error.status).json({ message: error.message });
       return;
     }
 

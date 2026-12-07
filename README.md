@@ -15,7 +15,7 @@ Kothar is a bilingual English/Arabic storefront and 3D-print workshop for locall
    npm install
    ```
 
-2. Copy `server/.env.example` to `server/.env`. Set `MONGO_URI` to your MongoDB replica set and replace `JWT_SECRET` and `AI_SERVICE_API_KEY` with unique random secrets of at least 32 characters. For a local MongoDB server, configure `replication.replSetName: rs0`, initiate the single-node replica set once with `rs.initiate()`, then use the example URI. MongoDB transactions are required for safe checkout; checkout fails closed on a standalone server. Add the administrator account email to `ADMIN_EMAILS`; that account must register with the same email to manage the store.
+2. Copy `server/.env.example` to `server/.env`. Set `MONGO_URI` to your MongoDB replica set and replace `JWT_SECRET` and `AI_SERVICE_API_KEY` with unique random secrets of at least 32 characters. Set `OPENROUTER_API_KEY` to a server-only OpenRouter API key; the generator requests OpenRouter's free-model router and never exposes the key to the client. Free-model availability and rate limits may vary. Install the OpenSCAD desktop/CLI application and either put `openscad` on `PATH` or set `OPENSCAD_PATH` to its executable. For a local MongoDB server, configure `replication.replSetName: rs0`, initiate the single-node replica set once with `rs.initiate()`, then use the example URI. MongoDB transactions are required for safe checkout; checkout fails closed on a standalone server. Add the administrator account email to `ADMIN_EMAILS`; that account must register with the same email to manage the store.
 
 3. Optional: set `AI_SERVICE_API_KEY` in the Python service terminal to the same secret used by the API, then start the analysis service to enable the rule-based printability check for uploaded files. Generate a shared value locally (for example, `python -c "import secrets; print(secrets.token_urlsafe(32))"`); do not commit or expose it in the browser app. The storefront, checkout, orders, and custom design requests do not depend on this service:
 
@@ -73,6 +73,7 @@ Run the printability checker unit tests with:
 
 - JWT sign-up/sign-in with hashed passwords and HttpOnly cookie-authenticated API routes.
 - Private STL/OBJ upload (25 MB and 500,000-triangle limits), bounded mesh preflight checks, and account-scoped file delivery.
+- Server-side OpenRouter free-model planning for phone stands with strict structured-output validation, trusted OpenSCAD template export, stored model metadata, interactive preview, and an automatic printability report when the Python service is available.
 - Interactive STL/OBJ preview in Three.js.
 - Create/list orders with material, color, quantity, post-processing, and notes; customers may cancel pending orders.
 - Administrator-only, read-only OctoPrint status dashboard for configured printers.
@@ -80,6 +81,8 @@ Run the printability checker unit tests with:
 - Orders are stored for review; the app intentionally does not fabricate a quote before the planned slicing/AI estimator exists.
 
 The first-pass analysis reports mesh closure, face winding, degenerate faces, disconnected components, dimensions/build-volume fit, and potential overhang area for the uploaded orientation. Results are saved with the model. It does not measure local wall thickness, simulate slicing, predict print success, or verify STL/OBJ units. Configure the assumed printer bounds in the Python service environment with `PRINTER_BUILD_VOLUME_MM` (three comma-separated dimensions, defaults to `220,220,250`). Other rule thresholds are configurable with `MAX_OVERHANG_ANGLE_DEGREES` and `MIN_OVERALL_DIMENSION_MM`; the latter flags a small overall bounding-box dimension, not an individual thin wall.
+
+The AI 3D generator currently creates phone stands only. OpenRouter's free-model router returns JSON; the backend validates it against a strict schema and supplies only validated numeric values and allowlisted features to a server-owned OpenSCAD template. AI-produced source code is never executed. Generated STLs are saved with the user's models and passed to the existing Python printability service.
 
 Uploads are stored in `server/uploads` by default and should be backed up or moved to private object storage before deployment. The store supports configurable payment methods in the backend registry, but payments are manual/offline in this milestone. It does not include a payment gateway, trained AI models, shipping-provider integration, or printer dispatch.
 
@@ -95,6 +98,7 @@ All routes are prefixed with `/api`.
 | `POST` | `/auth/logout` | Public | Clear the session cookie |
 | `GET` | `/models` | HttpOnly session cookie | List the current account's models |
 | `POST` | `/models` | HttpOnly session cookie | Upload a model in multipart field `model` |
+| `POST` | `/models/generate` | HttpOnly session cookie | Generate and store a phone-stand STL using OpenRouter and OpenSCAD |
 | `GET` | `/models/:id/file` | HttpOnly session cookie | Retrieve an owned model for preview |
 | `POST` | `/models/:id/analyze` | HttpOnly session cookie | Analyze an owned model using the Python service |
 | `GET` | `/orders` | HttpOnly session cookie | List the current account's orders |

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import test from "node:test";
 import { Order } from "../src/models/Order.js";
+import { ModelFile } from "../src/models/ModelFile.js";
 
 const owner = new mongoose.Types.ObjectId();
 const product = new mongoose.Types.ObjectId();
@@ -46,4 +47,35 @@ test("keeps uploaded-file custom print orders tied to a model", () => {
     quantity: 1
   });
   assert.ok(order.validateSync().errors.model);
+});
+
+test("validates generated phone-stand metadata on the existing model record", () => {
+  const model = new ModelFile({
+    owner,
+    originalName: "ai-phone-stand.stl",
+    format: "stl",
+    size: 1024,
+    storageName: "generated.upload",
+    generation: {
+      provider: "openrouter",
+      providerModel: "openrouter/free",
+      objectType: "phone_stand",
+      description: "A stable desk phone stand with a cable opening.",
+      designPreferences: "Minimal form.",
+      printingRequirements: "FDM PLA.",
+      dimensionsMm: { width: 90, depth: 100, height: 80 },
+      wallThicknessMm: 3,
+      features: ["front_lip", "inclined_back_panel", "rear_support_rib"],
+      geometryParameters: {
+        inclineDegrees: 20,
+        baseThicknessMm: 3,
+        lipHeightMm: 10,
+        lipDepthMm: 12,
+        rearSupportThicknessMm: 4
+      },
+      generatedAt: new Date()
+    }
+  });
+
+  assert.equal(model.validateSync(), undefined);
 });

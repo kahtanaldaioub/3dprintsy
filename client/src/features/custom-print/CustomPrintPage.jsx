@@ -24,6 +24,17 @@ export default function CustomPrintPage({ api, isAuthenticated, user, lang, t, o
   const [designQuantity, setDesignQuantity] = useState(1);
   const [designColor, setDesignColor] = useState("Natural");
   const [designNotes, setDesignNotes] = useState("");
+  const [generationInput, setGenerationInput] = useState({
+    description: "A stable desk phone stand with a cable opening.",
+    width: "90",
+    depth: "100",
+    height: "80",
+    wallThicknessMm: "3",
+    designPreferences: "Minimal shape with a front lip and a comfortable viewing angle.",
+    printingRequirements: "FDM printing in PLA, flat base, and no generated supports."
+  });
+  const [generationResult, setGenerationResult] = useState(null);
+  const [generationBusy, setGenerationBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [working, setWorking] = useState("");
   const [designBusy, setDesignBusy] = useState(false);
@@ -67,6 +78,43 @@ export default function CustomPrintPage({ api, isAuthenticated, user, lang, t, o
       onNotice(error.message, "error");
     } finally {
       setWorking("");
+    }
+  }
+  async function generateModel(event) {
+    event.preventDefault();
+    setGenerationBusy(true);
+    setGenerationResult(null);
+    try {
+      const result = await api("/models/generate", {
+        method: "POST",
+        body: JSON.stringify({
+          description: generationInput.description,
+          dimensionsMm: {
+            width: Number(generationInput.width),
+            depth: Number(generationInput.depth),
+            height: Number(generationInput.height)
+          },
+          wallThicknessMm: Number(generationInput.wallThicknessMm),
+          designPreferences: generationInput.designPreferences,
+          printingRequirements: generationInput.printingRequirements
+        })
+      });
+      setModels((current) => [
+        result.model,
+        ...current.filter((model) => getId(model) !== getId(result.model))
+      ]);
+      setSelectedId(getId(result.model));
+      setGenerationResult(result);
+      onNotice(
+        result.printability?.status === "completed"
+          ? t.generatorSuccess
+          : t.generatorAnalysisUnavailable,
+        result.printability?.status === "completed" ? "success" : "error"
+      );
+    } catch (error) {
+      onNotice(error.message, "error");
+    } finally {
+      setGenerationBusy(false);
     }
   }
   async function submitPrint(event) {
@@ -118,6 +166,78 @@ export default function CustomPrintPage({ api, isAuthenticated, user, lang, t, o
   return (
     <section className="content-page custom-page" dir={lang === "ar" ? "rtl" : "ltr"}>
       <div className="page-intro"><span className="overline">KOTHAR / {t.customPrint}</span><h1>{t.customTitle}</h1><p>{t.customIntro}</p></div>
+      <form className="design-request-form ai-generator" onSubmit={generateModel}>
+        <div className="design-request-copy">
+          <span className="overline">{t.generatorTitle}</span>
+          <h2>{t.generatorTitle}</h2>
+          <p>{t.generatorIntro}</p>
+        </div>
+        <div className="design-request-fields">
+          <label className="field-label">{t.generatorDescriptionLabel}
+            <textarea
+              value={generationInput.description}
+              onChange={(event) => setGenerationInput((current) => ({ ...current, description: event.target.value }))}
+              minLength={8}
+              maxLength={1200}
+              rows={3}
+              placeholder={t.generatorDescriptionHint}
+              required
+            />
+          </label>
+          <div className="generator-dimensions">
+            <span className="generator-dimensions-title">{t.generatorDimensions}</span>
+            {[
+              ["width", t.generatorWidth],
+              ["depth", t.generatorDepth],
+              ["height", t.generatorHeight],
+              ["wallThicknessMm", t.generatorWallThickness]
+            ].map(([field, label]) => (
+              <label className="field-label" key={field}>{label}
+                <input
+                  type="number"
+                  min={field === "wallThicknessMm" ? "1.2" : "30"}
+                  max={field === "wallThicknessMm" ? "8" : "250"}
+                  step={field === "wallThicknessMm" ? "0.1" : "1"}
+                  value={generationInput[field]}
+                  onChange={(event) => setGenerationInput((current) => ({ ...current, [field]: event.target.value }))}
+                  required
+                />
+              </label>
+            ))}
+          </div>
+          <label className="field-label">{t.generatorPreferences}
+            <textarea
+              value={generationInput.designPreferences}
+              onChange={(event) => setGenerationInput((current) => ({ ...current, designPreferences: event.target.value }))}
+              maxLength={800}
+              rows={2}
+              placeholder={t.generatorPreferencesHint}
+            />
+          </label>
+          <label className="field-label">{t.generatorPrintingRequirements}
+            <textarea
+              value={generationInput.printingRequirements}
+              onChange={(event) => setGenerationInput((current) => ({ ...current, printingRequirements: event.target.value }))}
+              minLength={5}
+              maxLength={800}
+              rows={2}
+              placeholder={t.generatorPrintingRequirementsHint}
+              required
+            />
+          </label>
+          {generationResult && (
+            <div className={`generator-result generator-result-${generationResult.printability?.status ?? "unavailable"}`} role="status">
+              <strong>{generationResult.model.originalName}</strong>
+              <span>{generationResult.preview.dimensionsMm.width} × {generationResult.preview.dimensionsMm.depth} × {generationResult.preview.dimensionsMm.height} mm</span>
+              {generationResult.printability?.message && <p>{generationResult.printability.message}</p>}
+            </div>
+          )}
+          <button className="button button-dark" disabled={generationBusy}>
+            {generationBusy ? t.generatorWorking : t.generatorSubmit}
+            <Glyph name="arrow" size={17} />
+          </button>
+        </div>
+      </form>
       <div className="custom-layout">
         <div className="custom-model-panel">
           <div className="panel-title"><span className="panel-index">01</span><h2>{t.uploadModel}</h2><span className="upload-hint">{t.modelLimit}</span></div>
