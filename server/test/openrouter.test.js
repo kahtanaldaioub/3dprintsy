@@ -33,6 +33,13 @@ function providerResponse(content, status = 200, headers = {}) {
   );
 }
 
+function rawProviderResponse(result, status = 200) {
+  return new Response(JSON.stringify(result), {
+    status,
+    headers: { "content-type": "application/json" }
+  });
+}
+
 test("validates the phone-stand input and rejects unsafe dimensions", () => {
   assert.deepEqual(validatePhoneStandInput(input), input);
   assert.equal(validatePhoneStandInput({ ...input, dimensionsMm: { ...input.dimensionsMm, width: 0 } }), null);
@@ -82,6 +89,28 @@ test("rejects extra fields and altered requested dimensions from OpenRouter", as
   );
 });
 
+test("accepts parsed JSON objects and text-block content from OpenRouter", async () => {
+  const parsedResult = await generatePhoneStandPlan(input, {
+    apiKey: "test-key",
+    fetchImpl: async () => rawProviderResponse({
+      choices: [{ message: { parsed: plan } }]
+    })
+  });
+  assert.equal(parsedResult.dimensionsMm.width, 90);
+
+  const textBlockResult = await generatePhoneStandPlan(input, {
+    apiKey: "test-key",
+    fetchImpl: async () => rawProviderResponse({
+      choices: [{
+        message: {
+          content: [{ type: "text", text: JSON.stringify(plan) }]
+        }
+      }]
+    })
+  });
+  assert.equal(textBlockResult.geometryParameters.inclineDegrees, 20);
+});
+
 test("maps missing keys, provider access denial, free-model limits, and malformed JSON explicitly", async () => {
   await assert.rejects(
     generatePhoneStandPlan(input, { apiKey: "" }),
@@ -126,6 +155,19 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
       })
     }),
     (error) => error instanceof OpenRouterServiceError && error.status === 429 && error.retryAfter === "9"
+  );
+  await assert.rejects(
+    generatePhoneStandPlan(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => rawProviderResponse({
+        model: "openrouter/free",
+        choices: [{ message: { content: null }, finish_reason: "length" }]
+      })
+    }),
+    (error) =>
+      error instanceof OpenRouterServiceError &&
+      error.code === "missing_structured_content" &&
+      error.message.includes("finish reason length")
   );
   await assert.rejects(
     generatePhoneStandPlan(input, {

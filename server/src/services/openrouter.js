@@ -249,7 +249,7 @@ export async function generatePhoneStandPlan(input, {
       body: JSON.stringify({
         model: openRouterModel,
         temperature: 0.1,
-        max_tokens: 1200,
+        max_tokens: 2000,
         response_format: { type: "json_object" },
         messages: [
           {
@@ -356,23 +356,49 @@ export async function generatePhoneStandPlan(input, {
     );
   }
 
-  const content = providerResult?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
-    throw new OpenRouterServiceError(
-      502,
-      "missing_structured_content",
-      "The AI provider returned no structured plan. Please try again."
-    );
+  const choice = providerResult?.choices?.[0];
+  const message = choice?.message;
+  let plan;
+  if (isRecord(message?.parsed)) {
+    plan = message.parsed;
+  } else if (isRecord(message?.content)) {
+    plan = message.content;
+  } else {
+    let content = message?.content;
+    if (Array.isArray(content)) {
+      content = content
+        .filter((part) => isRecord(part) && part.type === "text" && typeof part.text === "string")
+        .map((part) => part.text)
+        .join("\n");
+    }
+    if (typeof content !== "string" || !content.trim()) {
+      const diagnostics = [
+        typeof providerResult?.model === "string" ? `model ${providerResult.model}` : "",
+        typeof choice?.finish_reason === "string" ? `finish reason ${choice.finish_reason}` : ""
+      ].filter(Boolean);
+      throw new OpenRouterServiceError(
+        502,
+        "missing_structured_content",
+        `OpenRouter returned an empty completion${diagnostics.length ? ` (${diagnostics.join(", ")})` : ""}. Please retry.`
+      );
+    }
+
+    try {
+      plan = JSON.parse(content);
+    } catch {
+      throw new OpenRouterServiceError(
+        502,
+        "malformed_plan_json",
+        "The AI provider returned malformed plan JSON. Please try again."
+      );
+    }
   }
 
-  let plan;
-  try {
-    plan = JSON.parse(content);
-  } catch {
+  if (!isRecord(plan)) {
     throw new OpenRouterServiceError(
       502,
-      "malformed_plan_json",
-      "The AI provider returned malformed plan JSON. Please try again."
+      "invalid_plan",
+      "The AI provider returned a plan that is not a JSON object."
     );
   }
 
