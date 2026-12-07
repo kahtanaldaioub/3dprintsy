@@ -84,7 +84,7 @@ The first-pass analysis reports mesh closure, face winding, degenerate faces, di
 
 The AI 3D generator converts descriptions into bounded CAD trees built from cubes, cylinders, spheres, boolean operations, and transforms. The backend validates every node and compiles only those approved operations into OpenSCAD; AI-produced source code is never executed. This supports many simple mechanical and household shapes, but not every possible organic or intricate model. Generated STLs are saved with the user's models and passed to the existing Python printability service.
 
-Uploads are stored in `server/uploads` by default and should be backed up or moved to private object storage before deployment. The store supports configurable payment methods in the backend registry, but payments are manual/offline in this milestone. It does not include a payment gateway, trained AI models, shipping-provider integration, or printer dispatch.
+Uploads are stored under `UPLOAD_DIR` (default `uploads`). Render filesystems are ephemeral by default, so attach a persistent disk mounted at `/app/uploads` to the Docker backend and keep `UPLOAD_DIR=uploads`, or use private object storage. Without persistent storage, model records can remain in MongoDB after their STL files disappear during a restart or deploy. The store supports configurable payment methods in the backend registry, but payments are manual/offline in this milestone. It does not include a payment gateway, trained AI models, shipping-provider integration, or printer dispatch.
 
 ## API overview
 

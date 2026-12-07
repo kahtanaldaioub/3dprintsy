@@ -9,6 +9,7 @@ import mongoose from "mongoose";
 import { generateCadPlan, OpenRouterServiceError, validateCadInput } from "../services/openrouter.js";
 import { exportCadStl, OpenScadError } from "../services/openScad.js";
 import { PrintabilityServiceError, requestPrintabilityAnalysis } from "../services/printability.js";
+import { readStoredModelFile } from "../services/modelFileStorage.js";
 
 const maxFileSize = 25 * 1024 * 1024;
 const maxTriangles = 500_000;
@@ -302,7 +303,7 @@ export function modelRouter(uploadDirectory) {
       return;
     }
     const modelPath = path.join(uploadDirectory, model.storageName);
-    const contents = await readFile(modelPath);
+    const contents = await readStoredModelFile(modelPath);
     let result;
     try {
       result = await requestPrintabilityAnalysis({
@@ -340,7 +341,7 @@ export function modelRouter(uploadDirectory) {
     }
     response.type(model.format === "obj" ? "text/plain" : "model/stl");
     response.set("Content-Disposition", `inline; filename="${encodeURIComponent(model.originalName)}"`);
-    response.send(await readFile(path.join(uploadDirectory, model.storageName)));
+    response.send(await readStoredModelFile(path.join(uploadDirectory, model.storageName)));
   });
 
   return router;

@@ -195,4 +195,21 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
       error.code === "malformed_provider_json" &&
       error.message.includes("HTTP 200, content type text/html")
   );
+  await assert.rejects(
+    generateCadPlan(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => ({
+        status: 200,
+        ok: true,
+        headers: new Headers({ "content-type": "application/json; charset=utf-8" }),
+        text: async () => {
+          throw new TypeError("Connection closed while reading.");
+        }
+      })
+    }),
+    (error) =>
+      error instanceof OpenRouterServiceError &&
+      error.code === "provider_response_unavailable" &&
+      error.message.includes("HTTP 200, content type application/json")
+  );
 });

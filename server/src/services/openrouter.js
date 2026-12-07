@@ -226,10 +226,11 @@ export async function generateCadPlan(input, {
   try {
     responseText = await response.text();
   } catch {
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim() || "unknown";
     throw new OpenRouterServiceError(
       503,
       "provider_response_unavailable",
-      "The AI provider response could not be read. Please retry."
+      `OpenRouter's response body could not be read (HTTP ${response.status}, content type ${contentType}). Please retry.`
     );
   }
   if (Buffer.byteLength(responseText) > responseLimitBytes) {
