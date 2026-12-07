@@ -34,11 +34,11 @@ const planSchema = {
       type: "object",
       additionalProperties: false,
       properties: {
-        inclineDegrees: { type: "number" },
-        baseThicknessMm: { type: "number" },
-        lipHeightMm: { type: "number" },
-        lipDepthMm: { type: "number" },
-        rearSupportThicknessMm: { type: "number" }
+        inclineDegrees: { type: "number", minimum: 10, maximum: 35 },
+        baseThicknessMm: { type: "number", minimum: 1.2, maximum: 12 },
+        lipHeightMm: { type: "number", minimum: 5, maximum: 62.5 },
+        lipDepthMm: { type: "number", minimum: 4, maximum: 75 },
+        rearSupportThicknessMm: { type: "number", minimum: 1.2, maximum: 16 }
       },
       required: [
         "inclineDegrees",
@@ -88,6 +88,16 @@ function hasExactKeys(value, keys) {
 
 function isFiniteNumber(value) {
   return typeof value === "number" && Number.isFinite(value);
+}
+
+function getGeometryLimits(input) {
+  return {
+    inclineDegrees: { minimum: 10, maximum: 35 },
+    baseThicknessMm: { minimum: input.wallThicknessMm, maximum: 12 },
+    lipHeightMm: { minimum: 5, maximum: input.dimensionsMm.height * 0.25 },
+    lipDepthMm: { minimum: 4, maximum: input.dimensionsMm.depth * 0.3 },
+    rearSupportThicknessMm: { minimum: input.wallThicknessMm, maximum: 16 }
+  };
 }
 
 function validatePlan(plan, input) {
@@ -143,27 +153,21 @@ function validatePlan(plan, input) {
   }
 
   const parameters = plan.geometryParameters;
-  if (
-    !isFiniteNumber(parameters.inclineDegrees) ||
-    parameters.inclineDegrees < 10 ||
-    parameters.inclineDegrees > 35 ||
-    !isFiniteNumber(parameters.baseThicknessMm) ||
-    parameters.baseThicknessMm < input.wallThicknessMm ||
-    parameters.baseThicknessMm > 12 ||
-    !isFiniteNumber(parameters.lipHeightMm) ||
-    parameters.lipHeightMm < 5 ||
-    parameters.lipHeightMm > dimensions.height * 0.25 ||
-    !isFiniteNumber(parameters.lipDepthMm) ||
-    parameters.lipDepthMm < 4 ||
-    parameters.lipDepthMm > dimensions.depth * 0.3 ||
-    !isFiniteNumber(parameters.rearSupportThicknessMm) ||
-    parameters.rearSupportThicknessMm < input.wallThicknessMm ||
-    parameters.rearSupportThicknessMm > 16
-  ) {
+  const geometryLimits = getGeometryLimits(input);
+  const invalidParameters = Object.entries(geometryLimits)
+    .filter(([name, limits]) =>
+      !isFiniteNumber(parameters[name]) ||
+      parameters[name] < limits.minimum ||
+      parameters[name] > limits.maximum
+    )
+    .map(([name, limits]) =>
+      `${name} (${limits.minimum}-${limits.maximum} ${name === "inclineDegrees" ? "degrees" : "mm"})`
+    );
+  if (invalidParameters.length) {
     throw new OpenRouterServiceError(
       502,
       "invalid_geometry_parameters",
-      "The AI returned geometry parameters outside the supported printing limits."
+      `The AI returned geometry parameters outside the supported printing limits: ${invalidParameters.join(", ")}. Please retry.`
     );
   }
 
@@ -257,11 +261,12 @@ export async function generatePhoneStandPlan(input, {
             content: [
               "Return one JSON object matching the required phone_stand plan exactly.",
               `The object must conform to this JSON Schema: ${JSON.stringify(planSchema)}.`,
+              `For this request, follow these inclusive geometry parameter ranges exactly: ${JSON.stringify(getGeometryLimits(input))}.`,
               "Create a validated parametric plan for the supported phone_stand OpenSCAD template only.",
               "Return the exact requested dimensions and wall thickness.",
               "Choose only supported features. front_lip, inclined_back_panel, and rear_support_rib are mandatory.",
               "Never return source code, explanations, markdown, or extra fields.",
-              "Choose practical geometry parameters within the schema."
+              "Choose practical geometry parameters within every stated range. Never exceed a range to satisfy a design preference."
             ].join(" ")
           },
           {

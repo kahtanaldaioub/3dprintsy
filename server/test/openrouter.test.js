@@ -65,6 +65,7 @@ test("requests OpenRouter free-model JSON and validates the returned plan", asyn
   assert.equal(body.response_format.type, "json_object");
   assert.equal(capturedOptions.headers["HTTP-Referer"], "http://localhost:5173");
   assert.equal(body.messages[1].content.includes("90"), true);
+  assert.equal(body.messages[0].content.includes('"lipHeightMm":{"minimum":5,"maximum":20}'), true);
   assert.equal(result.dimensionsMm.width, 90);
   assert.equal(result.geometryParameters.inclineDegrees, 20);
 });
@@ -86,6 +87,19 @@ test("rejects extra fields and altered requested dimensions from OpenRouter", as
       })
     }),
     (error) => error instanceof OpenRouterServiceError && error.code === "invalid_plan_dimensions"
+  );
+  await assert.rejects(
+    generatePhoneStandPlan(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => providerResponse({
+        ...plan,
+        geometryParameters: { ...plan.geometryParameters, inclineDegrees: 40 }
+      })
+    }),
+    (error) =>
+      error instanceof OpenRouterServiceError &&
+      error.code === "invalid_geometry_parameters" &&
+      error.message.includes("inclineDegrees (10-35 degrees)")
   );
 });
 
