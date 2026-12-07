@@ -106,6 +106,15 @@ test("accepts parsed JSON objects and text-block content from OpenRouter", async
     })
   });
   assert.equal(textBlockResult.geometry.children[0].type, "cube");
+
+  const bomResponse = await generateCadPlan(input, {
+    apiKey: "test-key",
+    fetchImpl: async () => new Response(
+      `\uFEFF${JSON.stringify({ choices: [{ message: { content: JSON.stringify(plan) } }] })}`,
+      { status: 200, headers: { "content-type": "application/json" } }
+    )
+  });
+  assert.equal(bomResponse.geometry.type, "difference");
 });
 
 test("maps missing keys, provider access denial, free-model limits, and malformed JSON explicitly", async () => {
@@ -172,5 +181,18 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
       fetchImpl: async () => new Response("{", { status: 200 })
     }),
     (error) => error instanceof OpenRouterServiceError && error.code === "malformed_provider_json"
+  );
+  await assert.rejects(
+    generateCadPlan(input, {
+      apiKey: "test-key",
+      fetchImpl: async () => new Response("<html>gateway error</html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      })
+    }),
+    (error) =>
+      error instanceof OpenRouterServiceError &&
+      error.code === "malformed_provider_json" &&
+      error.message.includes("HTTP 200, content type text/html")
   );
 });

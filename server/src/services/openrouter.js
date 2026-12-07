@@ -222,18 +222,33 @@ export async function generateCadPlan(input, {
     );
   }
 
+  let responseText;
+  try {
+    responseText = await response.text();
+  } catch {
+    throw new OpenRouterServiceError(
+      503,
+      "provider_response_unavailable",
+      "The AI provider response could not be read. Please retry."
+    );
+  }
+  if (Buffer.byteLength(responseText) > responseLimitBytes) {
+    throw new OpenRouterServiceError(
+      502,
+      "provider_response_too_large",
+      "The AI provider returned an unexpectedly large response."
+    );
+  }
+
   let providerResult;
   try {
-    const text = await response.text();
-    if (Buffer.byteLength(text) > responseLimitBytes) {
-      throw new Error("Response exceeded the configured size limit.");
-    }
-    providerResult = JSON.parse(text);
+    providerResult = JSON.parse(responseText.replace(/^\uFEFF/, ""));
   } catch {
+    const contentType = response.headers.get("content-type")?.split(";", 1)[0].trim() || "unknown";
     throw new OpenRouterServiceError(
       502,
       "malformed_provider_json",
-      "The AI provider returned malformed JSON. Please try again."
+      `OpenRouter returned a non-JSON response (HTTP ${response.status}, content type ${contentType}). Please retry; if this persists, check the backend connection to OpenRouter.`
     );
   }
 
