@@ -17,7 +17,7 @@ const cadInstructions = [
   "Combine primitives with boolean operations and transforms. Use the user's target dimensions as an outer bounding box in millimeters, with coordinates starting at [0,0,0]. Keep the final solid inside that box.",
   "Treat the requested wall thickness as a design target where the model has walls; the finished mesh still needs human review for local thickness and printability. Keep shapes simple enough to render and print.",
   "Do not return OpenSCAD source, functions, variables, imports, file paths, comments, explanations, markdown, or extra JSON fields.",
-  "Use no more than 64 nodes and 12 levels of nesting. Each boolean operation must contain 2 to 12 children. Use only finite numeric values."
+  "Prefer a concise design with about 5 to 20 geometry nodes. Use no more than 64 nodes and 12 levels of nesting. Each boolean operation must contain 2 to 12 children. Use only finite numeric values."
 ].join(" ");
 
 export class OpenRouterServiceError extends Error {
@@ -139,7 +139,8 @@ export async function generateCadPlan(input, {
       body: JSON.stringify({
         model: openRouterModel,
         temperature: 0.1,
-        max_tokens: 3000,
+        max_tokens: 4000,
+        reasoning: { max_tokens: 512 },
         response_format: { type: "json_object" },
         messages: [
           {
@@ -277,6 +278,13 @@ export async function generateCadPlan(input, {
         .join("\n");
     }
     if (typeof content !== "string" || !content.trim()) {
+      if (choice?.finish_reason === "length") {
+        throw new OpenRouterServiceError(
+          502,
+          "completion_truncated",
+          "The AI model reached its output limit before completing the CAD plan. Try a shorter description or retry."
+        );
+      }
       const diagnostics = [
         typeof providerResult?.model === "string" ? `model ${providerResult.model}` : "",
         typeof choice?.finish_reason === "string" ? `finish reason ${choice.finish_reason}` : ""
@@ -291,6 +299,13 @@ export async function generateCadPlan(input, {
     try {
       plan = JSON.parse(content);
     } catch {
+      if (choice?.finish_reason === "length") {
+        throw new OpenRouterServiceError(
+          502,
+          "completion_truncated",
+          "The AI model reached its output limit before completing the CAD plan. Try a shorter description or retry."
+        );
+      }
       throw new OpenRouterServiceError(
         502,
         "malformed_plan_json",

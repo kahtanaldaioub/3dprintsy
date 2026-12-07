@@ -63,6 +63,8 @@ test("requests OpenRouter JSON and validates generated CAD geometry", async () =
   const body = JSON.parse(capturedOptions.body);
   assert.equal(body.model, "openrouter/free");
   assert.equal(body.response_format.type, "json_object");
+  assert.equal(body.max_tokens, 4000);
+  assert.deepEqual(body.reasoning, { max_tokens: 512 });
   assert.equal(capturedOptions.headers["HTTP-Referer"], "http://localhost:5173");
   assert.equal(body.messages[1].content.includes("90"), true);
   assert.equal(body.messages[0].content.includes("Boolean nodes use type union"), true);
@@ -172,8 +174,8 @@ test("maps missing keys, provider access denial, free-model limits, and malforme
     }),
     (error) =>
       error instanceof OpenRouterServiceError &&
-      error.code === "missing_structured_content" &&
-      error.message.includes("finish reason length")
+      error.code === "completion_truncated" &&
+      error.message.includes("output limit")
   );
   await assert.rejects(
     generateCadPlan(input, {
